@@ -5,6 +5,7 @@ import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Set;
 
@@ -42,6 +43,12 @@ public class IPCompatMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains("Flywheel")) {
             boolean flywheelLoaded = LoadingModList.get().getModFileById("flywheel") != null;
             return flywheelLoaded;
+        }
+
+        if (mixinClassName.endsWith("MixinVaultPortalExtent")) {
+            var vaultMod = LoadingModList.get().getModFileById("the_vault");
+            return vaultMod != null
+                && Files.exists(vaultMod.getFile().findResource("iskallia/vault/client/render/portal/VaultPortalExtent.class"));
         }
 
         if (mixinClassName.contains("Vault")) {

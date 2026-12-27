@@ -32,7 +32,9 @@
   ],
   "client": [
     "MixinLucent",
-    "MixinLucentChunkRenderDispatcherHooks"
+    "MixinLucentChunkRenderDispatcherHooks",
+    "MixinVaultPortalExtent",
+    "MixinVaultPortalRenderer"
   ],
   "injectors": {
     "defaultRequire": 1

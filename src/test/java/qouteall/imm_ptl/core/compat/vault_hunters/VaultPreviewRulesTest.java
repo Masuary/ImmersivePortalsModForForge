@@ -32,6 +32,25 @@ class VaultPreviewRulesTest {
     }
 
     @Test
+    void objectivesWithoutEntrancePortalKeepTheFirstTouch() {
+        assertTrue(VaultPreviewRules.hasNoEntrancePortal("raid"));
+        assertTrue(VaultPreviewRules.hasNoEntrancePortal("rebirth"));
+        assertFalse(VaultPreviewRules.hasNoEntrancePortal("cake"));
+        assertFalse(VaultPreviewRules.shouldPreview(Mode.untilBroken, false, false, false, false, "raid"));
+        assertFalse(VaultPreviewRules.shouldPreview(Mode.untilBroken, false, false, false, false, "rebirth"));
+    }
+
+    @Test
+    void onlyHiddenFiniteNonPersonalClocksAreRestored() {
+        assertTrue(VaultPreviewRules.shouldRestoreHiddenClock(false, false, "cake"));
+        assertTrue(VaultPreviewRules.shouldRestoreHiddenClock(false, false, ""));
+        assertFalse(VaultPreviewRules.shouldRestoreHiddenClock(true, false, "cake"));
+        assertFalse(VaultPreviewRules.shouldRestoreHiddenClock(false, true, "cake"));
+        assertFalse(VaultPreviewRules.shouldRestoreHiddenClock(false, true, "raid"));
+        assertFalse(VaultPreviewRules.shouldRestoreHiddenClock(false, false, "personal"));
+    }
+
+    @Test
     void onlyTheTimeoutModeExpiresAfterItsMinutes() {
         long created = 1000;
         long fiveMinutesLater = created + 5L * VaultPreviewRules.TICKS_PER_MINUTE;

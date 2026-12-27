@@ -18,7 +18,9 @@ import qouteall.q_misc_util.Helper;
 import qouteall.q_misc_util.MiscHelper;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 public class DimensionTypeSync {
@@ -100,6 +102,16 @@ public class DimensionTypeSync {
     
     public static ResourceKey<DimensionType> idToDimType(ResourceLocation id) {
         return ResourceKey.create(Registry.DIMENSION_TYPE_REGISTRY, id);
+    }
+
+    @OnlyIn(Dist.CLIENT)
+    public static Set<ResourceKey<Level>> getClientDimensionIds() {
+        Set<ResourceKey<Level>> dimensionIds = new HashSet<>();
+        if (clientTypeMap != null) {
+            dimensionIds.addAll(clientTypeMap.keySet());
+        }
+        dimensionIds.addAll(clientInlineTypeMap.keySet());
+        return dimensionIds;
     }
 
     @OnlyIn(Dist.CLIENT)

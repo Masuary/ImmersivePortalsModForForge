@@ -1,9 +1,28 @@
 # Changelog: Immersive Portals for Vault Hunters
 
 Unofficial fork of [Immersive Portals for Forge](https://github.com/iPortalTeam/ImmersivePortalsModForForge) (1.18
-branch, 1.4.20) by qouteall, maintained on Forge by Nick1st, made compatible with Vault Hunters 3 (Remastered 3.0.1 and,
-since 1.4.20-vh3r.3, 3rd Edition 3.21.7; Wold's Vaults 0.34.2 since 1.4.20-vh3r.4). Changes below are relative to
-upstream 1.4.20.
+branch, 1.4.20) by qouteall, maintained on Forge by Nick1st, made compatible with Vault Hunters 3 (Remastered 4.0.4 and
+3.0.1, 3rd Edition 3.22.2 and 3.21.7, and Wold's Vaults 0.34.2). Changes below are relative to upstream 1.4.20.
+
+## 1.4.20-vh3r.9
+
+Updated for Vault Hunters 3rd Edition 3.22.2 and Vault Hunters 3rd Edition - Remastered 4.0.4, keeping compatibility
+with 3.21.7, Remastered 3.0.1 and Wold's Vaults 0.34.2. Update both server and client.
+
+### Fixed
+
+- Vault Hunters' new modern portal surface and particle effects (sparks, bursts, drips and motes) no longer render over
+  see-through vault windows. Frames switched off with glowstone dust, floor frames, Raid frames and Rebirth frames keep
+  Vault Hunters' full modern portal look and effects.
+- Unwindowed Vault Hunters portals seen through another Immersive Portals portal now fall back cleanly to Vault
+  Hunters' block model instead of tearing down and recreating the shared modern portal surface layer across dimension
+  swaps.
+- Raid and Rebirth crystals no longer create preview vaults or poll for a start-room entrance portal that those arenas
+  do not have; they keep Vault Hunters' own first-touch creation and portal.
+- Vault preview clock recovery now leaves intentionally hidden clocks alone on infinite-clock vaults (Raid, Rebirth)
+  and Personal vaults.
+- Opening or closing another dynamic vault dimension no longer unloads and blanks already-open see-through vault windows
+  on the client during dimension sync.
 
 ## 1.4.20-vh3r.8
 

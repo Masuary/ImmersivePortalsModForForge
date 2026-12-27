@@ -16,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
@@ -63,19 +64,22 @@ public final class VaultWindowRendering {
     private VaultWindowRendering() {
     }
 
-    // Vault Hunters' portal block right behind a window would get the selection outline, which shows through the window
-    public static void onHighlightBlock(DrawSelectionEvent.HighlightBlock event) {
-        ClientLevel level = Minecraft.getInstance().level;
-        if (level == null) {
-            return;
-        }
-        Vec3 blockCentre = Vec3.atCenterOf(event.getTarget().getBlockPos());
+    public static boolean isCoveredByWindow(Level level, BlockPos pos) {
+        Vec3 blockCentre = Vec3.atCenterOf(pos);
         AABB centreBox = new AABB(blockCentre, blockCentre).inflate(0.01);
         for (VaultPortal portal : level.getEntitiesOfClass(VaultPortal.class, centreBox.inflate(1))) {
             if (portal.isBoxAtWindow(centreBox, WINDOW_HIGHLIGHT_DISTANCE)) {
-                event.setCanceled(true);
-                return;
+                return true;
             }
+        }
+        return false;
+    }
+
+    // Vault Hunters' portal block right behind a window would get the selection outline, which shows through the window
+    public static void onHighlightBlock(DrawSelectionEvent.HighlightBlock event) {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level != null && isCoveredByWindow(level, event.getTarget().getBlockPos())) {
+            event.setCanceled(true);
         }
     }
 

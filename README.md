@@ -21,8 +21,8 @@ it here or on our Discord, not to the original authors.
 
 | Pack | Version |
 |---|---|
-| Vault Hunters 3rd Edition - Remastered | 3.0.1 |
-| Vault Hunters 3rd Edition | 3.21.7 |
+| Vault Hunters 3rd Edition - Remastered | 4.0.4, 3.0.1 |
+| Vault Hunters 3rd Edition | 3.22.2, 3.21.7 |
 | Wold's Vaults | 0.34.2 |
 
 Minecraft 1.18.2, Forge 40.2 or newer, on servers and in singleplayer. Works with Oculus shader packs.

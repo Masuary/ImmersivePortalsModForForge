@@ -17,6 +17,7 @@ import qouteall.q_misc_util.dimension.DimensionTypeSync;
 import qouteall.q_misc_util.forge.events.ClientDimensionUpdateEvent;
 import qouteall.q_misc_util.mixin.client.IEClientPacketListener_Misc;
 
+import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -61,7 +62,8 @@ public class Dim_Sync {
             Helper.log("\n" + DimensionIdRecord.clientRecord);
 
             // it's used for command completion
-            Set<ResourceKey<Level>> dimIdSet = DimensionIdRecord.clientRecord.getDimIdSet();
+            Set<ResourceKey<Level>> dimIdSet = new HashSet<>(DimensionIdRecord.clientRecord.getDimIdSet());
+            dimIdSet.addAll(DimensionTypeSync.getClientDimensionIds());
             ((IEClientPacketListener_Misc) packetListener).ip_setLevels(dimIdSet);
 
             //DimensionAPI.clientDimensionUpdateEvent.invoker().run(dimIdSet);

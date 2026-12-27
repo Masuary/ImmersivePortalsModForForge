@@ -5,6 +5,7 @@ import iskallia.vault.block.entity.VaultPortalTileEntity;
 import iskallia.vault.core.Version;
 import iskallia.vault.core.vault.Vault;
 import iskallia.vault.core.vault.VaultFactory;
+import iskallia.vault.core.vault.objective.Objectives;
 import iskallia.vault.core.vault.time.TickClock;
 import iskallia.vault.core.world.storage.VirtualWorld;
 import iskallia.vault.item.crystal.CrystalData;
@@ -74,7 +75,7 @@ public final class VaultPreviews {
     }
 
     // the objective id Vault Hunters itself writes into the crystal ("cake", "boss", Wold's Vaults' "corrupted" ...)
-    private static String getObjectiveType(CrystalData crystal) {
+    static String getObjectiveType(CrystalData crystal) {
         return crystal.writeNbt().map(nbt -> nbt.getCompound("Objective").getString("type")).orElse("");
     }
 
@@ -122,8 +123,11 @@ public final class VaultPreviews {
         if (vault.get(Vault.LISTENERS).getAll().isEmpty()) {
             return true;
         }
+        String objectiveKey = vault.getOptional(Vault.OBJECTIVES)
+            .flatMap(objectives -> objectives.getOptional(Objectives.KEY))
+            .orElse("");
         vault.ifPresent(Vault.CLOCK, clock -> {
-            if (!clock.has(TickClock.VISIBLE)) {
+            if (VaultPreviewRules.shouldRestoreHiddenClock(clock.has(TickClock.VISIBLE), clock.has(TickClock.INFINITE), objectiveKey)) {
                 clock.set(TickClock.VISIBLE);
                 LOGGER.info("Showed the clock of vault {} again for its first runner", vault.get(Vault.ID));
             }

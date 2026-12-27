@@ -188,6 +188,14 @@ public final class VaultPortalLinks {
             || PlainFrames.isPlain(level, pos) || hasWindow(level, pos, vaultId, VaultPortalRole.ENTRY)) {
             return;
         }
+        if (level.getBlockEntity(pos) instanceof VaultPortalTileEntity tile) {
+            String objectiveType = tile.getData().map(VaultPreviews::getObjectiveType).orElse("");
+            if (VaultPreviewRules.hasNoEntrancePortal(objectiveType)) {
+                unlinkableVaults.add(vaultId);
+                impossible(vaultId, "its objective (%s) has no start-room entrance portal".formatted(objectiveType));
+                return;
+            }
+        }
         // the previous tick's position: a fast player can already be past the frame's plane when the touch fires
         requestLink(level, pos, new Vec3(player.xo, player.yo, player.zo), vaultId);
     }
