@@ -1,5 +1,6 @@
 package qouteall.imm_ptl.core.compat.vault_hunters;
 
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Matrix3f;
@@ -29,8 +30,12 @@ import net.minecraftforge.client.event.DrawSelectionEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.model.data.EmptyModelData;
 import qouteall.imm_ptl.core.ClientWorldLoader;
+import qouteall.imm_ptl.core.compat.iris_compatibility.IrisInterface;
+import qouteall.imm_ptl.core.ducks.IEGameRenderer;
 import qouteall.imm_ptl.core.render.PortalRenderer;
+import qouteall.imm_ptl.core.render.context_management.DimensionRenderHelper;
 import qouteall.imm_ptl.core.render.context_management.PortalRendering;
+import qouteall.imm_ptl.core.render.context_management.RenderStates;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,7 +56,6 @@ import java.util.TreeSet;
  */
 @OnlyIn(Dist.CLIENT)
 public final class VaultWindowRendering {
-    private static final double RENDER_DISTANCE = 32;
     // just in front of the window surface, so the drawn faces cover the window's view of the cut blocks
     private static final double SURFACE_LIFT = 0.002;
     // the drawn faces and the rest of the block (seen through the window) share no vertices; overlapping them a little
@@ -62,6 +66,9 @@ public final class VaultWindowRendering {
     private static final Random MODEL_RANDOM = new Random();
     // block boundaries that nearly coincide would leave hairline cells
     private static final double MINIMUM_CELL_SIZE = 1.0E-3;
+    // Oculus replaces renderBuffers().bufferSource() with FullyBufferedMultiBufferSource, whose endBatch(RenderType) is a no-op
+    private static final MultiBufferSource.BufferSource CUT_FACE_BUFFERS =
+        MultiBufferSource.immediate(new BufferBuilder(65536));
     // BakedQuad vertex data in the BLOCK format: x, y, z, colour, u, v, light, normal
     private static final int VERTEX_STRIDE = 8;
     private static final Direction[] LIGHT_SOURCE_SIDES = {
@@ -98,10 +105,10 @@ public final class VaultWindowRendering {
             return;
         }
         Vec3 cameraPos = event.getCamera().getPosition();
-        MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
         RenderType renderType = RenderType.entityCutout(InventoryMenu.BLOCK_ATLAS);
-        boolean drewAny = false;
-        double renderDistance = Math.min(RENDER_DISTANCE, PortalRenderer.getRenderRange());
+        IEGameRenderer ieGameRenderer = (IEGameRenderer) minecraft.gameRenderer;
+        LightTexture originalLightmap = minecraft.gameRenderer.lightTexture();
+        double renderDistance = PortalRenderer.getRenderRange();
         for (Entity entity : level.entitiesForRendering()) {
             if (entity instanceof VaultPortal portal
                 && portal.isPortalValid()
@@ -110,20 +117,44 @@ public final class VaultWindowRendering {
                 // null for a vault level the client already dropped while the server has not removed its window yet
                 ClientLevel farSide = ClientWorldLoader.getOptionalWorld(portal.dimensionTo);
                 if (farSide != null) {
-                    drawCutFaces(event.getPoseStack(), buffers.getBuffer(renderType), portal, farSide, cameraPos);
-                    drewAny = true;
+                    LightTexture farLightmap = getFarLightmap(minecraft, farSide, originalLightmap);
+                    if (farLightmap != originalLightmap) {
+                        ieGameRenderer.setLightmapTextureManager(farLightmap);
+                    }
+                    try {
+                        drawCutFaces(event.getPoseStack(), CUT_FACE_BUFFERS.getBuffer(renderType), portal, farSide, cameraPos);
+                        CUT_FACE_BUFFERS.endBatch(renderType);
+                    }
+                    finally {
+                        if (farLightmap != originalLightmap) {
+                            ieGameRenderer.setLightmapTextureManager(originalLightmap);
+                        }
+                    }
                 }
             }
         }
-        if (drewAny) {
-            buffers.endBatch(renderType);
+    }
+
+    private static LightTexture getFarLightmap(Minecraft minecraft, ClientLevel farSide, LightTexture originalLightmap) {
+        if (farSide == minecraft.level) {
+            return originalLightmap;
         }
+        DimensionRenderHelper helper = ClientWorldLoader.getDimensionRenderHelper(farSide.dimension());
+        LightTexture farLightmap = helper.lightmapTexture;
+        if (farLightmap != originalLightmap
+            && !RenderStates.isDimensionRendered(farSide.dimension())
+            && minecraft.player != null
+            && minecraft.getConnection() != null) {
+            ClientWorldLoader.withSwitchedWorld(farSide, () -> farLightmap.updateLightTexture(0));
+        }
+        return farLightmap;
     }
 
     private static void drawCutFaces(PoseStack poseStack, VertexConsumer consumer, VaultPortal portal, ClientLevel farSide, Vec3 cameraPos) {
         Vec3 normal = portal.axisW.cross(portal.axisH);
         Vec3 farContentDirection = portal.transformLocalVec(normal.scale(-1));
         Direction faceTowardsViewer = Direction.getNearest(-farContentDirection.x, -farContentDirection.y, -farContentDirection.z);
+        Direction roomDirection = faceTowardsViewer.getOpposite();
         poseStack.pushPose();
         poseStack.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
         Matrix4f pose = poseStack.last().pose();
@@ -131,35 +162,80 @@ public final class VaultWindowRendering {
         Minecraft minecraft = Minecraft.getInstance();
         boolean isOversizedEntry = portal.getRole() == VaultRules.VaultPortalRole.ENTRY
             && (portal.getPassableWidth() < portal.width || portal.getPassableHeight() < portal.height);
+        boolean useShaderEntryLight = IrisInterface.invoker.isShaders()
+            && portal.getRole() == VaultRules.VaultPortalRole.ENTRY;
+        VaultThemeVisuals themeVisuals = useShaderEntryLight ? portal.getThemeVisuals() : null;
+        float shaderAmbientLight = themeVisuals != null && themeVisuals.ambientLight() != null
+            ? themeVisuals.ambientLight()
+            : 0.1F;
         int fallbackLight = getOpeningLight(farSide, portal, farContentDirection);
         BlockState fallbackMarginState = isOversizedEntry
             ? findStartRoomFrameBlock(farSide, portal, farContentDirection, faceTowardsViewer)
             : null;
         for (FarCell cell : getBlocksAtFarPlane(portal, farContentDirection, isOversizedEntry)) {
             BlockPos farPos = cell.pos();
-            BlockState state = farSide.getBlockState(farPos);
+            BlockState state;
+            BlockPos tintPos;
             List<BakedQuad> quads;
             int light;
             if (cell.inMargin()) {
-                quads = getFullBlockQuads(minecraft, farSide, farPos, state, faceTowardsViewer);
-                if (quads.isEmpty() && fallbackMarginState != null) {
-                    state = fallbackMarginState;
-                    quads = getModelQuads(minecraft, state, farPos, faceTowardsViewer);
-                }
-                light = maxLight(getLight(farSide, farPos, faceTowardsViewer, fallbackLight), fallbackLight);
+                SampledFace sampled = sampleMarginFace(
+                    minecraft, farSide, farPos, faceTowardsViewer, roomDirection, fallbackMarginState
+                );
+                state = sampled.state();
+                tintPos = sampled.samplePos();
+                quads = sampled.quads();
+                light = getLight(farSide, tintPos, faceTowardsViewer, fallbackLight);
             }
             else {
+                state = farSide.getBlockState(farPos);
                 if (state.isAir() || state.getRenderShape() != RenderShape.MODEL) {
                     continue;
                 }
+                tintPos = farPos;
                 quads = getModelQuads(minecraft, state, farPos, faceTowardsViewer);
                 light = getLight(farSide, farPos, faceTowardsViewer, fallbackLight);
             }
+            if (useShaderEntryLight) {
+                light = adaptLightForShaders(light, shaderAmbientLight);
+            }
             for (BakedQuad quad : quads) {
-                drawQuad(consumer, pose, normalMatrix, portal, normal, quad, state, farSide, farPos, light);
+                drawQuad(consumer, pose, normalMatrix, portal, normal, quad, state, farSide, farPos, tintPos, light);
             }
         }
         poseStack.popPose();
+    }
+
+    private static SampledFace sampleMarginFace(
+        Minecraft minecraft,
+        ClientLevel farSide,
+        BlockPos farPos,
+        Direction faceTowardsViewer,
+        Direction roomDirection,
+        BlockState fallbackMarginState
+    ) {
+        BlockPos[] candidates = {
+            farPos,
+            farPos.relative(roomDirection),
+            farPos.relative(faceTowardsViewer)
+        };
+        for (BlockPos candidatePos : candidates) {
+            BlockState candidateState = farSide.getBlockState(candidatePos);
+            List<BakedQuad> candidateQuads = getFullBlockQuads(
+                minecraft, farSide, candidatePos, candidateState, faceTowardsViewer
+            );
+            if (!candidateQuads.isEmpty()) {
+                return new SampledFace(candidatePos, candidateState, candidateQuads);
+            }
+        }
+        return new SampledFace(
+            farPos,
+            fallbackMarginState,
+            getModelQuads(minecraft, fallbackMarginState, farPos, faceTowardsViewer)
+        );
+    }
+
+    private record SampledFace(BlockPos samplePos, BlockState state, List<BakedQuad> quads) {
     }
 
     private static List<BakedQuad> getFullBlockQuads(
@@ -279,7 +355,7 @@ public final class VaultWindowRendering {
     // one model quad, carried from the far side block to this side, clipped to the window and drawn just in front of it
     private static void drawQuad(
         VertexConsumer consumer, Matrix4f pose, Matrix3f normalMatrix, VaultPortal portal, Vec3 normal, BakedQuad quad,
-        BlockState state, ClientLevel farSide, BlockPos farPos, int light
+        BlockState state, ClientLevel farSide, BlockPos farPos, BlockPos tintPos, int light
     ) {
         int[] data = quad.getVertices();
         List<WindowVertex> polygon = new ArrayList<>(4);
@@ -300,7 +376,7 @@ public final class VaultWindowRendering {
         if (polygon.size() < 3) {
             return;
         }
-        int tint = quad.isTinted() ? Minecraft.getInstance().getBlockColors().getColor(state, farSide, farPos, quad.getTintIndex()) : 0xFFFFFF;
+        int tint = quad.isTinted() ? Minecraft.getInstance().getBlockColors().getColor(state, farSide, tintPos, quad.getTintIndex()) : 0xFFFFFF;
         float shade = quad.isShade() ? farSide.getShade(quad.getDirection(), true) : 1F;
         float red = ((tint >> 16) & 0xFF) / 255F * shade;
         float green = ((tint >> 8) & 0xFF) / 255F * shade;
@@ -414,6 +490,12 @@ public final class VaultWindowRendering {
             Math.max(LightTexture.block(first), LightTexture.block(second)),
             Math.max(LightTexture.sky(first), LightTexture.sky(second))
         );
+    }
+
+    private static int adaptLightForShaders(int packedLight, float ambientLight) {
+        int existingSky = LightTexture.sky(packedLight);
+        int shaderSky = VaultThemeVisuals.computeShaderSkyLight(ambientLight, LightTexture.block(packedLight));
+        return LightTexture.pack(0, Math.max(existingSky, shaderSky));
     }
 
     private static Vec3 localToWorld(VaultPortal portal, double u, double v) {

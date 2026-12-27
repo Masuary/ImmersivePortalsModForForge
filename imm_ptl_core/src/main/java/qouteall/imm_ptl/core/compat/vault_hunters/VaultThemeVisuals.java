@@ -116,4 +116,11 @@ public record VaultThemeVisuals(
         float f1 = f / (4.0F - 3.0F * f);
         return f1 + ambientLight * (1.0F - f1);
     }
+
+    public static int computeShaderSkyLight(float ambientLight, int blockLight) {
+        float clampedAmbient = Math.max(0.0F, Math.min(1.0F, ambientLight));
+        float brightness = computeBrightness(clampedAmbient, blockLight);
+        int level = Math.round((float) Math.pow(Math.max(0.0F, Math.min(1.0F, brightness)), 0.4) * 14.0F);
+        return Math.max(0, Math.min(14, level));
+    }
 }

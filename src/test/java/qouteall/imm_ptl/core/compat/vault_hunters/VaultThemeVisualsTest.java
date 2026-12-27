@@ -56,4 +56,16 @@ class VaultThemeVisualsTest {
             1.0e-6F
         );
     }
+
+    @Test
+    void computeShaderSkyLightMatchesAmbientAndCapsBeforeSunlight() {
+        assertEquals(14, VaultThemeVisuals.computeShaderSkyLight(1.0F, 0));
+        assertEquals(14, VaultThemeVisuals.computeShaderSkyLight(1.0F, 15));
+
+        int gloomDark = VaultThemeVisuals.computeShaderSkyLight(0.054F, 0);
+        int gloomBrazier = VaultThemeVisuals.computeShaderSkyLight(0.054F, 7);
+        assertTrue(gloomDark <= 5);
+        assertTrue(gloomBrazier > gloomDark);
+        assertTrue(gloomBrazier < 12);
+    }
 }
