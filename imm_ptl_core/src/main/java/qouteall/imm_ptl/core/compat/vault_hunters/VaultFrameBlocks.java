@@ -2,8 +2,14 @@ package qouteall.imm_ptl.core.compat.vault_hunters;
 
 import iskallia.vault.block.VaultPortalBlock;
 import iskallia.vault.block.entity.VaultPortalTileEntity;
+import iskallia.vault.core.Version;
+import iskallia.vault.core.data.key.ThemeKey;
 import iskallia.vault.core.vault.PortalData;
 import iskallia.vault.core.vault.Vault;
+import iskallia.vault.core.vault.VaultRegistry;
+import iskallia.vault.core.vault.WorldManager;
+import iskallia.vault.core.vault.WorldRenderer;
+import iskallia.vault.core.world.generator.theme.Theme;
 import iskallia.vault.item.crystal.CrystalData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -18,8 +24,10 @@ import net.minecraft.world.phys.Vec3;
 import qouteall.imm_ptl.core.compat.vault_hunters.VaultPortalGeometry.Opening;
 
 import javax.annotation.Nullable;
+import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -29,6 +37,10 @@ final class VaultFrameBlocks {
     private static final String NBT_OBJECTIVE = "Objective";
     private static final String NBT_TYPE = "type";
     private static final int MAX_FRAME_BLOCKS = 21 * 21;
+    @Nullable
+    private static final Method THEME_GET_FOG_START = findOptionalThemeMethod("getFogStart");
+    @Nullable
+    private static final Method THEME_GET_FOG_END = findOptionalThemeMethod("getFogEnd");
 
     private VaultFrameBlocks() {
     }
@@ -62,6 +74,69 @@ final class VaultFrameBlocks {
         return vault.getOptional(Vault.LISTENERS)
             .map(listeners -> listeners.contains(player.getUUID()))
             .orElse(false);
+    }
+
+    @Nullable
+    static VaultThemeVisuals extractThemeVisuals(Vault vault, WorldManager worldManager) {
+        WorldRenderer renderer = worldManager.getOptional(WorldManager.RENDERER).orElse(null);
+        Theme theme = resolveTheme(vault, worldManager);
+        Float fogStart = invokeOptionalFloat(theme, THEME_GET_FOG_START);
+        Float fogEnd = invokeOptionalFloat(theme, THEME_GET_FOG_END);
+        VaultThemeVisuals visuals = new VaultThemeVisuals(
+            renderer == null ? null : renderer.getOptional(WorldRenderer.AMBIENT_LIGHT).orElse(null),
+            renderer == null ? null : renderer.getOptional(WorldRenderer.FOG_COLOR).orElse(null),
+            renderer == null ? null : renderer.getOptional(WorldRenderer.GRASS_COLOR).orElse(null),
+            renderer == null ? null : renderer.getOptional(WorldRenderer.FOLIAGE_COLOR).orElse(null),
+            renderer == null ? null : renderer.getOptional(WorldRenderer.WATER_COLOR).orElse(null),
+            renderer == null ? null : renderer.getOptional(WorldRenderer.WATER_FOG_COLOR).orElse(null),
+            renderer == null ? null : renderer.getOptional(WorldRenderer.PARTICLE).orElse(null),
+            renderer == null ? null : renderer.getOptional(WorldRenderer.PARTICLE_PROBABILITY).orElse(null),
+            renderer == null ? null : renderer.getOptional(WorldRenderer.TIME).orElse(null),
+            renderer == null ? null : renderer.getOptional(WorldRenderer.EFFECTS).orElse(null),
+            fogStart,
+            fogEnd
+        );
+        return visuals.isEmpty() ? null : visuals;
+    }
+
+    @Nullable
+    private static Theme resolveTheme(Vault vault, WorldManager worldManager) {
+        Version version = vault.getOptional(Vault.VERSION).orElse(null);
+        if (version == null) {
+            return null;
+        }
+        return worldManager.getOptional(WorldManager.THEME)
+            .map(VaultRegistry.THEME::getKey)
+            .filter(ThemeKey.class::isInstance)
+            .map(key -> ((ThemeKey) key).get(version))
+            .orElse(null);
+    }
+
+    @Nullable
+    private static Float invokeOptionalFloat(@Nullable Theme theme, @Nullable Method getter) {
+        if (theme == null || getter == null) {
+            return null;
+        }
+        try {
+            Object result = getter.invoke(theme);
+            if (result instanceof Optional<?> optional && optional.orElse(null) instanceof Float value) {
+                return value;
+            }
+            return null;
+        }
+        catch (ReflectiveOperationException exception) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static Method findOptionalThemeMethod(String name) {
+        try {
+            return Theme.class.getMethod(name);
+        }
+        catch (NoSuchMethodException exception) {
+            return null;
+        }
     }
 
     @Nullable

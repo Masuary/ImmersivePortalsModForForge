@@ -425,15 +425,16 @@ public final class VaultPortalLinks {
         }
 
         Direction creatorSide = VaultFrameBlocks.getSideOf(frameOpening, link.touchPosition());
+        VaultThemeVisuals themeVisuals = hasEntryWindows ? null : VaultFrameBlocks.extractThemeVisuals(vault, worldManager);
         if (!hasEntryWindows) {
             for (Direction viewerSide : new Direction[]{creatorSide, creatorSide.getOpposite()}) {
                 Placement entry = VaultPortalGeometry.placeEntry(frameOpening, viewerSide, entranceOpening, arrival);
-                McHelper.spawnServerEntity(VaultPortal.create(hub, VaultPortalRole.ENTRY, vaultId, frameBlock, entry, world.dimension()));
+                McHelper.spawnServerEntity(VaultPortal.create(hub, VaultPortalRole.ENTRY, vaultId, frameBlock, entry, world.dimension(), themeVisuals));
             }
         }
         if (!hasExitWindow) {
             Placement exit = VaultPortalGeometry.placeExit(entranceOpening, arrival, frameOpening, creatorSide);
-            McHelper.spawnServerEntity(VaultPortal.create(world, VaultPortalRole.EXIT, vaultId, entranceBlock, exit, hub.dimension()));
+            McHelper.spawnServerEntity(VaultPortal.create(world, VaultPortalRole.EXIT, vaultId, entranceBlock, exit, hub.dimension(), null));
         }
         LOGGER.info("Linked the hub frame {}..{} in {} to the start-room portal {}..{} of vault {} (entry window {} x {}, exit window {} x {})",
             frameOpening.min(), frameOpening.max(), hub.dimension().location(),

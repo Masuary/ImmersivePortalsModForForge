@@ -23,6 +23,9 @@ with 3.21.7, Remastered 3.0.1 and Wold's Vaults 0.34.2. Update both server and c
   and Personal vaults.
 - Opening or closing another dynamic vault dimension no longer unloads and blanks already-open see-through vault windows
   on the client during dimension sync.
+- See-through vault portal windows now apply the vault theme's lighting, fog color and distance, ambient particles,
+  biome tints, time and dimension effects before entry, so looking through an open portal matches standing inside
+  (both with and without shaders).
 - Same-dimension portal and mirror render passes now skip Vault Hunters' modern portal surface layer so unwindowed
   modern portals do not draw over fallback models or disappear in the main world.
 - Cross-portal block actions, vehicle teleport checks, global portal sync and nearby portal lookup now consistently

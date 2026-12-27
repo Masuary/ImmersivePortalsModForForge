@@ -17,6 +17,7 @@ import qouteall.imm_ptl.core.compat.IPModCompatibilityWarning;
 import qouteall.imm_ptl.core.compat.iris_compatibility.ExperimentalIrisPortalRenderer;
 import qouteall.imm_ptl.core.compat.iris_compatibility.IrisInterface;
 import qouteall.imm_ptl.core.compat.sodium_compatibility.SodiumInterface;
+import qouteall.imm_ptl.core.compat.vault_hunters.VaultPreviewAtmosphere;
 import qouteall.imm_ptl.core.compat.vault_hunters.VaultRules;
 import qouteall.imm_ptl.core.compat.vault_hunters.VaultWindowRendering;
 import qouteall.imm_ptl.core.portal.Portal;
@@ -62,6 +63,7 @@ public class IPModEntryClient {
         if (VaultRules.isVaultHuntersPresent()) {
             MinecraftForge.EVENT_BUS.addListener(VaultWindowRendering::onRenderLevelStage);
             MinecraftForge.EVENT_BUS.addListener(VaultWindowRendering::onHighlightBlock);
+            VaultPreviewAtmosphere.init();
         }
         
         boolean isSodiumPresent =

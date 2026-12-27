@@ -18,6 +18,7 @@ import qouteall.imm_ptl.core.portal.Portal;
 import qouteall.imm_ptl.core.portal.PortalExtension;
 import qouteall.q_misc_util.Helper;
 
+import javax.annotation.Nullable;
 import java.util.UUID;
 
 /**
@@ -31,11 +32,14 @@ public class VaultPortal extends Portal {
     private static final String NBT_ROLE = "vaultPortalRole";
     private static final String NBT_VAULT_ID = "vaultId";
     private static final String NBT_VH_BLOCK = "vaultHuntersBlock";
+    private static final String NBT_THEME_VISUALS = "vaultThemeVisuals";
 
     private VaultPortalRole role = VaultPortalRole.ENTRY;
     private UUID vaultId;
     // the Vault Hunters portal block whose own logic runs for each crossing
     private BlockPos vaultHuntersBlock;
+    @Nullable
+    private VaultThemeVisuals themeVisuals;
 
     public VaultPortal(EntityType<?> entityType, Level level) {
         super(entityType, level);
@@ -43,7 +47,8 @@ public class VaultPortal extends Portal {
 
     public static VaultPortal create(
         ServerLevel level, VaultPortalRole role, UUID vaultId, BlockPos vaultHuntersBlock,
-        VaultPortalGeometry.Placement placement, ResourceKey<Level> destinationDimension
+        VaultPortalGeometry.Placement placement, ResourceKey<Level> destinationDimension,
+        @Nullable VaultThemeVisuals themeVisuals
     ) {
         VaultPortal portal = IPRegistry.VAULT_PORTAL.get().create(level);
         if (portal == null) {
@@ -52,6 +57,7 @@ public class VaultPortal extends Portal {
         portal.role = role;
         portal.vaultId = vaultId;
         portal.vaultHuntersBlock = vaultHuntersBlock;
+        portal.themeVisuals = themeVisuals;
         portal.setOriginPos(placement.origin());
         portal.axisW = placement.axisW();
         portal.axisH = placement.axisH();
@@ -75,6 +81,11 @@ public class VaultPortal extends Portal {
 
     public BlockPos getVaultHuntersBlock() {
         return vaultHuntersBlock;
+    }
+
+    @Nullable
+    public VaultThemeVisuals getThemeVisuals() {
+        return themeVisuals;
     }
 
     @Override
@@ -139,6 +150,9 @@ public class VaultPortal extends Portal {
             role = VaultPortalRole.valueOf(tag.getString(NBT_ROLE));
             vaultId = tag.getUUID(NBT_VAULT_ID);
             vaultHuntersBlock = NbtUtils.readBlockPos(tag.getCompound(NBT_VH_BLOCK));
+            themeVisuals = tag.contains(NBT_THEME_VISUALS)
+                ? VaultThemeVisuals.fromTag(tag.getCompound(NBT_THEME_VISUALS))
+                : null;
         }
     }
 
@@ -149,6 +163,9 @@ public class VaultPortal extends Portal {
             tag.putString(NBT_ROLE, role.name());
             tag.putUUID(NBT_VAULT_ID, vaultId);
             tag.put(NBT_VH_BLOCK, NbtUtils.writeBlockPos(vaultHuntersBlock));
+            if (themeVisuals != null && !themeVisuals.isEmpty()) {
+                tag.put(NBT_THEME_VISUALS, themeVisuals.toTag());
+            }
         }
     }
 }
