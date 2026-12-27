@@ -22,6 +22,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -42,6 +43,7 @@ import qouteall.imm_ptl.core.compat.vault_hunters.VaultPortalGeometry.Opening;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -184,7 +186,7 @@ public final class PlainFrames {
                 player.getName().getString(), portalBlock, hub.dimension().location());
             return false;
         }
-        if (!mayBreak(player, hub, portalBlock, state)) {
+        if (!mayBreakFrame(player, hub, opening, portalBlock, state)) {
             LOGGER.info("{} may not switch the vault window of the hub frame {}..{} in {}: they could not break it",
                 player.getName().getString(), opening.min(), opening.max(), hub.dimension().location());
             player.displayClientMessage(new TextComponent("You may not change this frame").withStyle(ChatFormatting.RED), true);
@@ -213,6 +215,29 @@ public final class PlainFrames {
         }
         LOGGER.info("{} switched the vault window of the hub frame {}..{} in {} {} (vault {})", player.getName().getString(),
             opening.min(), opening.max(), hub.dimension().location(), plainFrame == null ? "off" : "on", vaultId);
+        return true;
+    }
+
+    private static boolean mayBreakFrame(
+        ServerPlayer player, ServerLevel hub, Opening opening, BlockPos portalBlock, BlockState portalState
+    ) {
+        if (!mayBreak(player, hub, portalBlock, portalState)) {
+            return false;
+        }
+        Set<Long> checkedChunks = new HashSet<>();
+        checkedChunks.add(ChunkPos.asLong(portalBlock));
+        for (BlockPos pos : BlockPos.betweenClosed(opening.min(), opening.max())) {
+            if (checkedChunks.add(ChunkPos.asLong(pos))
+                && (!hub.isLoaded(pos) || !mayBreak(player, hub, pos.immutable(), hub.getBlockState(pos)))) {
+                return false;
+            }
+        }
+        for (BlockPos pos : PlainFrameRules.getFrameRing(opening.min(), opening.max(), opening.normalAxis())) {
+            if (checkedChunks.add(ChunkPos.asLong(pos))
+                && (!hub.isLoaded(pos) || !mayBreak(player, hub, pos, hub.getBlockState(pos)))) {
+                return false;
+            }
+        }
         return true;
     }
 

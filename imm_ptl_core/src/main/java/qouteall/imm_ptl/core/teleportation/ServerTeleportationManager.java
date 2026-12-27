@@ -151,6 +151,9 @@ public class ServerTeleportationManager {
         Vec3 oldEyePos,
         UUID portalId
     ) {
+        if (!player.isAlive() || player.isDeadOrDying() || player.isRemoved()) {
+            return;
+        }
         Portal portal = findPortal(dimensionBefore, portalId);
         
         lastTeleportGameTime.put(player, McHelper.getServerGameTime());
@@ -205,6 +208,9 @@ public class ServerTeleportationManager {
     
     private Portal findPortal(ResourceKey<Level> dimensionBefore, UUID portalId) {
         ServerLevel originalWorld = MiscHelper.getServer().getLevel(dimensionBefore);
+        if (originalWorld == null) {
+            return null;
+        }
         Entity portalEntity = originalWorld.getEntity(portalId);
         if (portalEntity == null) {
             portalEntity = GlobalPortalStorage.get(originalWorld).data
@@ -260,10 +266,6 @@ public class ServerTeleportationManager {
     ) {
         if (!(portalEntity instanceof Portal portal)) {
             return false;
-        }
-        
-        if (player.getVehicle() != null) {
-            return true;
         }
         
         return portal.canTeleportEntity(player)

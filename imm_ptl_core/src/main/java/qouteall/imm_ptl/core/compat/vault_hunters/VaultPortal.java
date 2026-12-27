@@ -79,7 +79,13 @@ public class VaultPortal extends Portal {
 
     @Override
     public boolean canTeleportEntity(Entity entity) {
-        return super.canTeleportEntity(entity) && VaultRules.mayUseVaultPortal(entity instanceof Player, entity.isSpectator());
+        return super.canTeleportEntity(entity)
+            && entity instanceof Player player
+            && player.isAlive()
+            && !player.isDeadOrDying()
+            && !player.isRemoved()
+            && !player.isPassenger()
+            && VaultRules.mayUseVaultPortal(true, player.isSpectator());
     }
 
     // whether the box is at this window rather than beside it (see VaultPortalGeometry.isBoxAtWindow)
@@ -120,7 +126,7 @@ public class VaultPortal extends Portal {
             remove(RemovalReason.DISCARDED);
             return;
         }
-        if (tickCount % VALIDATION_INTERVAL_TICKS == 0) {
+        if (tickCount == 1 || tickCount % VALIDATION_INTERVAL_TICKS == 0) {
             VaultPortalLinks.removeIfStale(this);
         }
     }

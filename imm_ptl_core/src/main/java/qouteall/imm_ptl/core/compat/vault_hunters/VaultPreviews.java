@@ -132,6 +132,14 @@ public final class VaultPreviews {
         if (vault.get(Vault.LISTENERS).getAll().isEmpty()) {
             return true;
         }
+        promoteToNormalVault(ServerLifecycleHooks.getCurrentServer(), vault);
+        return false;
+    }
+
+    private static void promoteToNormalVault(MinecraftServer server, Vault vault) {
+        if (!getStorage(server).remove(vault.get(Vault.ID))) {
+            return;
+        }
         String objectiveKey = vault.getOptional(Vault.OBJECTIVES)
             .flatMap(objectives -> objectives.getOptional(Objectives.KEY))
             .orElse("");
@@ -141,7 +149,7 @@ public final class VaultPreviews {
                 LOGGER.info("Showed the clock of vault {} again for its first runner", vault.get(Vault.ID));
             }
         });
-        return false;
+        LOGGER.info("Vault {} got its first runner; it is a normal vault from now on", vault.get(Vault.ID));
     }
 
     private static boolean isPreview(Vault vault) {
@@ -199,8 +207,7 @@ public final class VaultPreviews {
             return;
         }
         if (!vault.get(Vault.LISTENERS).getAll().isEmpty()) {
-            getStorage(server).remove(preview.vaultId());
-            LOGGER.info("Vault {} got its first runner; it is a normal vault from now on", preview.vaultId());
+            promoteToNormalVault(server, vault);
             return;
         }
         ServerLevel hub = server.getLevel(preview.hubDimension());
@@ -227,6 +234,7 @@ public final class VaultPreviews {
         }
         ServerLevel hub = server.getLevel(preview.hubDimension());
         if (hub != null && hub.isLoaded(preview.frameBlock())) {
+            VaultPortalLinks.removeEntryWindowsAt(hub, preview.frameBlock(), preview.vaultId());
             resetDroppedFrame(hub, preview);
         }
         else if (hub != null) {
@@ -299,10 +307,12 @@ public final class VaultPreviews {
             setDirty();
         }
 
-        private synchronized void remove(UUID vaultId) {
+        private synchronized boolean remove(UUID vaultId) {
             if (previews.remove(vaultId) != null) {
                 setDirty();
+                return true;
             }
+            return false;
         }
 
         private synchronized void addDropped(Preview preview) {

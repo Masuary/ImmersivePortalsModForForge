@@ -52,6 +52,12 @@ public class IPCompatMixinPlugin implements IMixinConfigPlugin {
                 && Files.exists(vaultMod.getFile().findResource("iskallia/vault/client/render/portal/VaultPortalExtent.class"));
         }
 
+        if (mixinClassName.endsWith("MixinVaultPortalSurfaceLayer")) {
+            ModFileInfo vaultMod = LoadingModList.get().getModFileById("the_vault");
+            return vaultMod != null
+                && Files.exists(vaultMod.getFile().findResource("iskallia/vault/client/render/portal/VaultPortalSurfaceLayer.class"));
+        }
+
         if (mixinClassName.contains("Vault")) {
             return LoadingModList.get().getModFileById("the_vault") != null;
         }

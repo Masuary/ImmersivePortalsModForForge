@@ -34,7 +34,8 @@
     "MixinLucent",
     "MixinLucentChunkRenderDispatcherHooks",
     "MixinVaultPortalExtent",
-    "MixinVaultPortalRenderer"
+    "MixinVaultPortalRenderer",
+    "MixinVaultPortalSurfaceLayer"
   ],
   "injectors": {
     "defaultRequire": 1

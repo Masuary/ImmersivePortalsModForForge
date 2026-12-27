@@ -23,6 +23,7 @@ import qouteall.imm_ptl.core.compat.PehkuiInterface;
 import qouteall.imm_ptl.core.compat.vault_hunters.VaultRules;
 import qouteall.imm_ptl.core.network.PacketRedirection;
 import qouteall.imm_ptl.core.portal.Portal;
+import qouteall.imm_ptl.core.portal.PortalDimensionFilter;
 import qouteall.imm_ptl.core.portal.global_portals.GlobalPortalStorage;
 import qouteall.q_misc_util.MiscHelper;
 import qouteall.q_misc_util.my_util.LimitedLogger;
@@ -48,7 +49,9 @@ public class BlockManipulationServer {
         // checked before shouldFinishMining, which already attacks the block
         if (!canPlayerReach(dimension, player, packet.getPos(), VaultRules.BREAK_REACH_PADDING)) {
             rejectionLogger.log("Rejected cross portal block breaking packet " + player);
-            sendBreakAck(dimension, packet, player, "out of reach");
+            if (!VaultRules.involvesVaultHuntersDimension(player.level.dimension().location(), dimension.location())) {
+                sendBreakAck(dimension, packet, player, "out of reach");
+            }
             return;
         }
         if (shouldFinishMining(dimension, packet, player)) {
@@ -65,8 +68,19 @@ public class BlockManipulationServer {
     ) {
         ServerLevel world = MiscHelper.getServer().getLevel(dimension);
         BlockPos pos = packet.getPos();
+        if (world == null || !world.isLoaded(pos)) {
+            miningStarts.remove(player);
+            return false;
+        }
         switch (packet.getAction()) {
             case START_DESTROY_BLOCK -> {
+                if (player.isSpectator()
+                    || !world.mayInteract(player, pos)
+                    || player.blockActionRestricted(world, pos, player.gameMode.getGameModeForPlayer())) {
+                    miningStarts.remove(player);
+                    sendBreakAck(dimension, packet, player, "may not interact");
+                    return false;
+                }
                 if (canInstantMine(world, player, pos)) {
                     miningStarts.remove(player);
                     return true;
@@ -106,6 +120,9 @@ public class BlockManipulationServer {
         String reason
     ) {
         ServerLevel destWorld = MiscHelper.getServer().getLevel(dimension);
+        if (destWorld == null || !destWorld.isLoaded(packet.getPos())) {
+            return;
+        }
         ClientboundBlockBreakAckPacket ackPacket = new ClientboundBlockBreakAckPacket(
             packet.getPos(), destWorld.getBlockState(packet.getPos()), packet.getAction(), false, reason);
         player.connection.send(PacketRedirection.createRedirectedMessage(dimension, ackPacket));
@@ -118,6 +135,10 @@ public class BlockManipulationServer {
         double vaultReachPadding
     ) {
         if (VaultRules.involvesVaultHuntersDimension(player.level.dimension().location(), dimension.location())) {
+            return false;
+        }
+        ServerLevel targetWorld = MiscHelper.getServer().getLevel(dimension);
+        if (targetWorld == null || !targetWorld.isLoaded(requestPos)) {
             return false;
         }
         
@@ -138,6 +159,9 @@ public class BlockManipulationServer {
             20
         ).anyMatch(portal ->
             portal.dimensionTo == dimension &&
+                portal.isInteractable() &&
+                portal.broadcastToPlayer(player) &&
+                !PortalDimensionFilter.isPortalDisabled(player.level.dimension(), portal.dimensionTo) &&
                 portal.transformPoint(playerPos).distanceToSqr(pos) <
                     distanceSquare * portal.getScale() * portal.getScale()
         );
@@ -153,6 +177,9 @@ public class BlockManipulationServer {
         ServerLevel oldWorld = player.getLevel();
         
         BlockPos blockPos = packet.getPos();
+        if (destWorld == null || !destWorld.isLoaded(blockPos)) {
+            return;
+        }
         
         if (destWorld.mayInteract(player, blockPos)) {
             player.gameMode.setLevel(destWorld);
@@ -225,8 +252,6 @@ public class BlockManipulationServer {
         InteractionHand hand = packet.getHand();
         BlockHitResult blockHitResult = packet.getHitResult();
         
-        ServerLevel world = MiscHelper.getServer().getLevel(dimension);
-        
         doProcessRightClick(dimension, player, hand, blockHitResult);
     }
     
@@ -245,6 +270,10 @@ public class BlockManipulationServer {
         
         MinecraftServer server = MiscHelper.getServer();
         ServerLevel targetWorld = server.getLevel(dimension);
+        if (targetWorld == null) {
+            player.containerMenu.sendAllDataToRemote();
+            return;
+        }
         
         BlockPos blockPos = blockHitResult.getBlockPos();
         Direction direction = blockHitResult.getDirection();
@@ -253,6 +282,9 @@ public class BlockManipulationServer {
             rejectionLogger.log("Reject cross portal block placing packet " + player);
             // the client already predicted the use, e.g. took the placed item out of the stack
             player.containerMenu.sendAllDataToRemote();
+            if (VaultRules.involvesVaultHuntersDimension(player.level.dimension().location(), dimension.location())) {
+                return;
+            }
         }
         else if (targetWorld.mayInteract(player, blockPos)) {
             Level oldWorld = player.level;
@@ -275,14 +307,17 @@ public class BlockManipulationServer {
             }
         }
         
-        PacketRedirection.sendRedirectedMessage(
-            player,
-            dimension,
-            new ClientboundBlockUpdatePacket(targetWorld, blockPos)
-        );
+        if (targetWorld.isLoaded(blockPos)) {
+            PacketRedirection.sendRedirectedMessage(
+                player,
+                dimension,
+                new ClientboundBlockUpdatePacket(targetWorld, blockPos)
+            );
+        }
         
         BlockPos offseted = blockPos.relative(direction);
-        if (offseted.getY() >= targetWorld.getMinBuildHeight() && offseted.getY() < targetWorld.getMaxBuildHeight()) {
+        if (offseted.getY() >= targetWorld.getMinBuildHeight() && offseted.getY() < targetWorld.getMaxBuildHeight()
+            && targetWorld.isLoaded(offseted)) {
             PacketRedirection.sendRedirectedMessage(
                 player,
                 dimension,

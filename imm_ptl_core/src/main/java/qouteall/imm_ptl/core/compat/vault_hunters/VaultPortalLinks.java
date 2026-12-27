@@ -7,6 +7,7 @@ import iskallia.vault.core.vault.PortalData;
 import iskallia.vault.core.vault.PortalLogic;
 import iskallia.vault.core.vault.Vault;
 import iskallia.vault.core.vault.WorldManager;
+import iskallia.vault.core.vault.objective.Objectives;
 import iskallia.vault.core.vault.player.Listeners;
 import iskallia.vault.core.world.storage.VirtualWorld;
 import iskallia.vault.entity.entity.SpiritEntity;
@@ -41,7 +42,6 @@ import qouteall.imm_ptl.core.compat.vault_hunters.VaultRules.VaultPortalRole;
 import qouteall.imm_ptl.core.portal.PortalDimensionFilter;
 
 import javax.annotation.Nullable;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -49,7 +49,7 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * See-through vault portals: once a hub frame has a vault, its opening gets a two-way window to the vault's
@@ -105,11 +105,10 @@ public final class VaultPortalLinks {
     // vaults whose frame or start room cannot carry a window (floor frames, odd templates): Vault Hunters' portal stays
     private static final Set<UUID> unlinkableVaults = new HashSet<>();
     // also touched by a player pushed into a portal block inside a vault level that ticks on Vault Hunters' pool
-    private static final Map<ServerPlayer, Integer> lastWindowEntryTick = Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Map<ServerPlayer, Integer> lastInFrontOfWindowTick = Collections.synchronizedMap(new WeakHashMap<>());
-    // the player whose crossing is running Vault Hunters' portal logic right now (server thread only)
-    @Nullable
-    private static ServerPlayer crossingPlayer;
+    private static final Map<UUID, Integer> lastWindowEntryTick = new ConcurrentHashMap<>();
+    private static final Map<UUID, Integer> lastInFrontOfWindowTick = new ConcurrentHashMap<>();
+    // the player whose crossing is running Vault Hunters' portal logic right now on this thread
+    private static final ThreadLocal<ServerPlayer> crossingPlayer = new ThreadLocal<>();
 
     private VaultPortalLinks() {
     }
@@ -121,7 +120,7 @@ public final class VaultPortalLinks {
             unlinkableVaults.clear();
             lastWindowEntryTick.clear();
             lastInFrontOfWindowTick.clear();
-            crossingPlayer = null;
+            crossingPlayer.remove();
         });
     }
 
@@ -132,7 +131,7 @@ public final class VaultPortalLinks {
     }
 
     public static boolean isCrossing(Entity entity) {
-        return crossingPlayer != null && entity == crossingPlayer;
+        return entity != null && entity == crossingPlayer.get();
     }
 
     /**
@@ -146,18 +145,20 @@ public final class VaultPortalLinks {
             return false;
         }
         UUID vaultId = getPortalVaultId(level, pos);
-        if (vaultId == null) {
+        if (vaultId == null || PlainFrames.isVaultPlain(vaultId)) {
             return false;
         }
         AABB approach = player.getBoundingBox().inflate(APPROACH_MARGIN);
         Vec3 eye = player.getEyePosition();
         Vec3 previousEye = new Vec3(player.xo, player.yo + player.getEyeHeight(), player.zo);
         boolean isInFrontOfWindow = !level.getEntitiesOfClass(VaultPortal.class, approach.inflate(APPROACH_PLANE_DISTANCE),
-            portal -> vaultId.equals(portal.getVaultId()) && portal.isBoxAtWindow(approach, APPROACH_PLANE_DISTANCE)
+            portal -> vaultId.equals(portal.getVaultId())
+                && !PortalDimensionFilter.isPortalDisabled(portal.level.dimension(), portal.dimensionTo)
+                && portal.isBoxAtWindow(approach, APPROACH_PLANE_DISTANCE)
                 && (portal.isInFrontOfPortal(eye) || portal.isInFrontOfPortal(previousEye))
         ).isEmpty();
         if (isInFrontOfWindow) {
-            lastInFrontOfWindowTick.put(player, player.server.getTickCount());
+            lastInFrontOfWindowTick.put(player.getUUID(), player.server.getTickCount());
         }
         return VaultRules.isTouchLeftToWindow(isInFrontOfWindow, getTicksSince(lastInFrontOfWindowTick, player),
             ServerVaults.get(level).isPresent(), getTicksSince(lastWindowEntryTick, player));
@@ -195,6 +196,15 @@ public final class VaultPortalLinks {
         if (pendingLinks.containsKey(vaultId) || unlinkableVaults.contains(vaultId)) {
             return;
         }
+        CrystalData crystal = VaultFrameBlocks.getCrystal(hub, frameBlock);
+        if (crystal != null) {
+            String objectiveType = VaultFrameBlocks.getObjectiveType(crystal);
+            if (VaultRules.hasNoEntrancePortal(objectiveType)) {
+                unlinkableVaults.add(vaultId);
+                impossible(vaultId, "its objective (%s) has no start-room entrance portal".formatted(objectiveType));
+                return;
+            }
+        }
         VirtualWorld world = ServerVaults.get(vaultId).flatMap(ServerVaults::getWorld).orElse(null);
         pendingLinks.put(vaultId, new PendingLink(hub.dimension(), frameBlock.immutable(), viewerPosition, hub.getGameTime(),
             world == null ? null : world.dimension()));
@@ -225,22 +235,39 @@ public final class VaultPortalLinks {
 
     static void removeEntryWindows(ServerLevel hub, Opening frameOpening, UUID vaultId) {
         AABB frameBox = new AABB(frameOpening.min(), frameOpening.max().offset(1, 1, 1)).inflate(LINK_SEARCH_RADIUS);
-        for (VaultPortal window : hub.getEntitiesOfClass(VaultPortal.class, frameBox,
+        removeEntryWindowsInBox(hub, frameBox, vaultId, "its hub frame was made plain");
+    }
+
+    static void removeEntryWindowsAt(ServerLevel hub, BlockPos frameBlock, UUID vaultId) {
+        removeEntryWindowsInBox(hub, new AABB(frameBlock).inflate(LINK_SEARCH_RADIUS), vaultId, "its preview vault was dropped");
+    }
+
+    private static void removeEntryWindowsInBox(ServerLevel hub, AABB box, UUID vaultId, String reason) {
+        for (VaultPortal window : hub.getEntitiesOfClass(VaultPortal.class, box,
             portal -> portal.getRole() == VaultPortalRole.ENTRY && vaultId.equals(portal.getVaultId()))) {
-            LOGGER.info("Removed the ENTRY window of vault {} at {}: its hub frame was made plain", vaultId, window.getVaultHuntersBlock());
+            LOGGER.info("Removed the ENTRY window of vault {} at {}: {}", vaultId, window.getVaultHuntersBlock(), reason);
             window.remove(Entity.RemovalReason.KILLED);
         }
     }
 
     public static boolean admitCrossing(ServerPlayer player, VaultPortal portal, Vec3 crossingEyePos) {
+        if (!player.isAlive() || player.isDeadOrDying() || player.isRemoved()) {
+            return logCrossing(false, player, portal, "the player is dead or removed");
+        }
         Vault vault = ServerVaults.get(portal.getVaultId()).orElse(null);
         BlockPos block = portal.getVaultHuntersBlock();
+        if (vault == null || vault.has(Vault.FINISHED) || player.level != portal.level || !portal.level.isLoaded(block)) {
+            return logCrossing(false, player, portal, "the vault or portal block is not available");
+        }
         BlockState state = portal.level.getBlockState(block);
         boolean isAtWindow = portal.isPointInPortalProjection(crossingEyePos)
             && Math.abs(portal.getDistanceToPlane(crossingEyePos)) < CROSSING_EYE_PLANE_DISTANCE
             && crossingEyePos.distanceTo(player.getEyePosition()) < CROSSING_EYE_LAG;
-        if (vault == null || player.level != portal.level || !(state.getBlock() instanceof VaultPortalBlock) || !isAtWindow) {
+        if (!(state.getBlock() instanceof VaultPortalBlock) || !isAtWindow) {
             return logCrossing(false, player, portal, "the player is not at the window");
+        }
+        if (portal.getRole() == VaultPortalRole.ENTRY && !VaultFrameBlocks.isFrameOf(portal.level, block, portal.getVaultId())) {
+            return logCrossing(false, player, portal, "the hub frame no longer belongs to this vault");
         }
         if (PlainFrames.isVaultPlain(portal.getVaultId())) {
             return logCrossing(false, player, portal, "its hub frame was made plain");
@@ -249,16 +276,16 @@ public final class VaultPortalLinks {
             return logCrossing(false, player, portal, "the player has only just come in");
         }
         boolean wasListener = VaultFrameBlocks.isListener(vault, player);
-        crossingPlayer = player;
+        crossingPlayer.set(player);
         try {
             state.entityInside(portal.level, block, player);
         }
         finally {
-            crossingPlayer = null;
+            crossingPlayer.remove();
         }
         boolean admitted = VaultRules.isVaultPortalCrossingAdmitted(portal.getRole(), wasListener, VaultFrameBlocks.isListener(vault, player));
         if (admitted && portal.getRole() == VaultPortalRole.ENTRY) {
-            lastWindowEntryTick.put(player, player.server.getTickCount());
+            lastWindowEntryTick.put(player.getUUID(), player.server.getTickCount());
         }
         return logCrossing(admitted, player, portal, admitted ? "Vault Hunters let them through" : "Vault Hunters said no");
     }
@@ -297,8 +324,8 @@ public final class VaultPortalLinks {
         return true;
     }
 
-    private static long getTicksSince(Map<ServerPlayer, Integer> ticks, ServerPlayer player) {
-        Integer tick = ticks.get(player);
+    private static long getTicksSince(Map<UUID, Integer> ticks, ServerPlayer player) {
+        Integer tick = ticks.get(player.getUUID());
         return tick == null ? Long.MAX_VALUE : player.server.getTickCount() - tick;
     }
 
@@ -357,6 +384,12 @@ public final class VaultPortalLinks {
         }
         if (PortalDimensionFilter.isPortalDisabled(hub.dimension(), world.dimension())) {
             return impossible(vaultId, "portals are turned off there (portalDisabledDimensions)");
+        }
+        String objectiveKey = vault.getOptional(Vault.OBJECTIVES)
+            .flatMap(objectives -> objectives.getOptional(Objectives.KEY))
+            .orElse("");
+        if (VaultRules.hasNoEntrancePortal(objectiveKey)) {
+            return impossible(vaultId, "its objective (%s) has no start-room entrance portal".formatted(objectiveKey));
         }
         PortalLogic portalLogic = worldManager.getOptional(WorldManager.PORTAL_LOGIC).orElse(null);
         if (!(portalLogic instanceof ClassicPortalLogic classicPortalLogic)) {

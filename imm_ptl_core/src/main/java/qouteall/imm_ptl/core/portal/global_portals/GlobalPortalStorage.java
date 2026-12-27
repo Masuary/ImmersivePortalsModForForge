@@ -29,6 +29,7 @@ import qouteall.imm_ptl.core.platform_specific.O_O;
 import qouteall.imm_ptl.core.platform_specific.forge.networking.GlobalPortalUpdate;
 import qouteall.imm_ptl.core.platform_specific.forge.networking.IPMessage;
 import qouteall.imm_ptl.core.portal.Portal;
+import qouteall.imm_ptl.core.portal.PortalDimensionFilter;
 import qouteall.q_misc_util.Helper;
 import qouteall.q_misc_util.MiscGlobals;
 import qouteall.q_misc_util.MiscHelper;
@@ -187,6 +188,14 @@ public class GlobalPortalStorage extends SavedData {
                 player -> IPMessage.sendToPlayer(gpu, player)
         );
     }
+
+    public static void resyncAll(MinecraftServer server) {
+        server.execute(() -> {
+            for (ServerLevel level : server.getAllLevels()) {
+                get(level).shouldReSync = true;
+            }
+        });
+    }
     
     public void fromNbt(CompoundTag tag) {
         
@@ -250,6 +259,14 @@ public class GlobalPortalStorage extends SavedData {
     
     @Override
     public CompoundTag save(CompoundTag tag) {
+        return savePortals(tag, false);
+    }
+
+    public CompoundTag saveForClientSync(CompoundTag tag) {
+        return savePortals(tag, true);
+    }
+
+    private CompoundTag savePortals(CompoundTag tag, boolean skipDisabled) {
         if (data == null) {
             return tag;
         }
@@ -260,6 +277,9 @@ public class GlobalPortalStorage extends SavedData {
         
         for (Portal portal : data) {
             Validate.isTrue(portal.level == currWorld);
+            if (skipDisabled && PortalDimensionFilter.isPortalDisabled(currWorld.dimension(), portal.dimensionTo)) {
+                continue;
+            }
             CompoundTag portalTag = new CompoundTag();
             portal.saveWithoutId(portalTag);
             portalTag.putString(

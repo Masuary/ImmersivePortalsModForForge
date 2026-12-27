@@ -1,5 +1,6 @@
 package qouteall.imm_ptl.core.platform_specific;
 
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.Items;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -7,10 +8,12 @@ import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
 import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraftforge.server.ServerLifecycleHooks;
 import qouteall.imm_ptl.core.IPGlobal;
 import qouteall.imm_ptl.core.compat.vault_hunters.PlainFrameRules;
 import qouteall.imm_ptl.core.compat.vault_hunters.VaultPreviewRules;
 import qouteall.imm_ptl.core.portal.PortalDimensionFilter;
+import qouteall.imm_ptl.core.portal.global_portals.GlobalPortalStorage;
 import qouteall.imm_ptl.core.update.UpdateCheck;
 import qouteall.q_misc_util.Helper;
 import qouteall.q_misc_util.dimension.DimensionMisc;
@@ -115,7 +118,7 @@ public class IPConfig {
             .comment("Minutes an unentered vault preview stays with vaultPreview = timeout")
             .defineInRange("vaultPreviewTimeoutMinutes", 5, 1, 10080);
         vaultWindowToggleItem = builder
-            .comment("Vault Hunters: sneaking and using this item on a lit hub frame switches its vault window off (Vault Hunters' own portal for everyone) or back on; only a player who could break the frame may switch it, and the item is not used up. An item id (\"minecraft:glowstone_dust\"), an item tag (\"#forge:dusts/glowstone\") or empty to turn the switch off. A value naming no item is reset to the default with a warning. To turn vault windows off everywhere, add \"the_vault\" to portalDisabledDimensions")
+            .comment("Vault Hunters: sneaking and using this item on a lit hub frame switches its vault window off (Vault Hunters' own portal for everyone) or back on; only a player who could break the frame may switch it, and the item is not used up. An item id (\"minecraft:glowstone_dust\"), an item tag (\"#forge:dusts/glowstone\") or empty to turn the switch off. An unknown item id is reset to the default with a warning; an empty tag warns and turns the switch off. To turn vault windows off everywhere, add \"the_vault\" to portalDisabledDimensions")
             .define("vaultWindowToggleItem", PlainFrameRules.DEFAULT_TOGGLE_ITEM, IPConfig::isValidVaultWindowToggleItem);
         checkForUpdates = builder
             .comment("Look for a newer release of Immersive Portals for Vault Hunters once per start (reads a small file on GitHub). A newer release is written to the log; on a dedicated server operators get a chat line when they join, and players get one when they enter a world. Read at startup")
@@ -128,6 +131,10 @@ public class IPConfig {
     public static void onConfigChanged(ModConfigEvent.Reloading event) {
         Helper.log("IP Config Reloading");
         loadConfig();
+        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        if (server != null) {
+            GlobalPortalStorage.resyncAll(server);
+        }
     }
 
     @SubscribeEvent

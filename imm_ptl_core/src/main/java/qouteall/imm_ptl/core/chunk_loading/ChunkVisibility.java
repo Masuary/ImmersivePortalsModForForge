@@ -96,7 +96,7 @@ public class ChunkVisibility {
         
         for (Portal globalPortal : GlobalPortalStorage.getGlobalPortals(world)) {
             double distance = globalPortal.getDistanceToNearestPointInPortal(pos);
-            if (distance < radiusChunksForGlobalPortals * 16) {
+            if (distance < radiusChunksForGlobalPortals * 16 && predicate.test(globalPortal)) {
                 result.add(globalPortal);
             }
         }

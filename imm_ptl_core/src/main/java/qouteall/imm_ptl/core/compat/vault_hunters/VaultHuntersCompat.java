@@ -26,9 +26,11 @@ import qouteall.imm_ptl.core.compat.vault_hunters.VaultRules.VaultPresence;
 import qouteall.q_misc_util.dimension.DynamicDimensionsImpl;
 import qouteall.q_misc_util.my_util.LimitedLogger;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import java.util.WeakHashMap;
+import java.util.UUID;
 
 /**
  * Vault Hunters rules that need its classes: vault levels are entered and left only through Vault Hunters (vault
@@ -39,7 +41,7 @@ import java.util.WeakHashMap;
 public final class VaultHuntersCompat {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final LimitedLogger rejectedCrossingLogger = new LimitedLogger(100);
-    private static final WeakHashMap<ServerPlayer, Integer> ticksWithoutRightToStay = new WeakHashMap<>();
+    private static final Map<UUID, Integer> ticksWithoutRightToStay = new HashMap<>();
 
     private VaultHuntersCompat() {
     }
@@ -84,19 +86,19 @@ public final class VaultHuntersCompat {
         ResourceLocation dimension = player.level.dimension().location();
         if (!VaultRules.isVaultLevel(dimension)) {
             if (!ticksWithoutRightToStay.isEmpty()) {
-                ticksWithoutRightToStay.remove(player);
+                ticksWithoutRightToStay.remove(player.getUUID());
             }
             return;
         }
 
         VaultPresence presence = getPresence(player, dimension);
         if (presence != VaultPresence.NON_LISTENER && presence != VaultPresence.VAULT_GONE) {
-            ticksWithoutRightToStay.remove(player);
+            ticksWithoutRightToStay.remove(player.getUUID());
             return;
         }
-        int ticks = ticksWithoutRightToStay.merge(player, 1, Integer::sum);
+        int ticks = ticksWithoutRightToStay.merge(player.getUUID(), 1, Integer::sum);
         if (VaultRules.shouldReturnFromVaultLevel(presence, ticks)) {
-            ticksWithoutRightToStay.remove(player);
+            ticksWithoutRightToStay.remove(player.getUUID());
             sendOutOfVaultLevel(player, presence == VaultPresence.VAULT_GONE
                 ? "The vault you were in no longer exists"
                 : "You are not a runner of this vault");

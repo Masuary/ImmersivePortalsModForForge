@@ -16,7 +16,7 @@ public class GlobalPortalUpdate {
 
     public GlobalPortalUpdate(GlobalPortalStorage storage) {
         this.dimension = storage.world.get().dimension();
-        this.compoundTag = storage.save(new CompoundTag());
+        this.compoundTag = storage.saveForClientSync(new CompoundTag());
     }
 
     public GlobalPortalUpdate(FriendlyByteBuf buf) {
