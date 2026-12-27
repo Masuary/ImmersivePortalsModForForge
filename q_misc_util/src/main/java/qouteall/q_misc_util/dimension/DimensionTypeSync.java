@@ -25,10 +25,14 @@ import java.util.stream.Stream;
 
 public class DimensionTypeSync {
 
+    private DimensionTypeSync() {
+    }
+
     @OnlyIn(Dist.CLIENT)
     public static Map<ResourceKey<Level>, ResourceKey<DimensionType>> clientTypeMap;
 
-    private static Map<ResourceKey<Level>, DimensionType> clientInlineTypeMap = new HashMap<>();
+    @OnlyIn(Dist.CLIENT)
+    private static Map<ResourceKey<Level>, DimensionType> clientInlineTypeMap;
 
     @OnlyIn(Dist.CLIENT)
     private static RegistryAccess currentDimensionTypeTracker;
@@ -104,13 +108,26 @@ public class DimensionTypeSync {
         return ResourceKey.create(Registry.DIMENSION_TYPE_REGISTRY, id);
     }
 
+    public static <T> Set<T> mergeDimensionIds(Set<T> registeredIds, Set<T> syncedIds) {
+        Set<T> merged = new HashSet<>();
+        if (registeredIds != null) {
+            merged.addAll(registeredIds);
+        }
+        if (syncedIds != null) {
+            merged.addAll(syncedIds);
+        }
+        return merged;
+    }
+
     @OnlyIn(Dist.CLIENT)
     public static Set<ResourceKey<Level>> getClientDimensionIds() {
         Set<ResourceKey<Level>> dimensionIds = new HashSet<>();
         if (clientTypeMap != null) {
             dimensionIds.addAll(clientTypeMap.keySet());
         }
-        dimensionIds.addAll(clientInlineTypeMap.keySet());
+        if (clientInlineTypeMap != null) {
+            dimensionIds.addAll(clientInlineTypeMap.keySet());
+        }
         return dimensionIds;
     }
 
@@ -118,7 +135,7 @@ public class DimensionTypeSync {
     public static Holder<DimensionType> getDimensionTypeHolder(
         ResourceKey<Level> worldKey, RegistryAccess registryAccess
     ) {
-        DimensionType inlineType = clientInlineTypeMap.get(worldKey);
+        DimensionType inlineType = clientInlineTypeMap == null ? null : clientInlineTypeMap.get(worldKey);
         if (inlineType != null) {
             return Holder.direct(inlineType);
         }

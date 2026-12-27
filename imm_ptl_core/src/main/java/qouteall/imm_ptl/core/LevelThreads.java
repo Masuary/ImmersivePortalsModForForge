@@ -22,7 +22,7 @@ public final class LevelThreads {
 
     private LevelThreads() {
     }
-    
+
     public static void init() {
         IPGlobal.serverCleanupSignal.connect(LevelThreads::clearTickingOffServerThread);
     }
@@ -51,7 +51,7 @@ public final class LevelThreads {
             serverLevel.getServer().isSameThread()
         );
     }
-    
+
     /**
      * @param isRecordedOwnerThread the level's {@code Level.thread} is the current thread
      * @param isTickingOffServerThread the level is being ticked by another mod's thread right now

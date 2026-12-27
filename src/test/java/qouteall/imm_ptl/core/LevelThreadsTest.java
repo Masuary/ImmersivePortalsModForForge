@@ -32,4 +32,10 @@ class LevelThreadsTest {
         assertFalse(LevelThreads.isOwner(true, true, true));
         assertFalse(LevelThreads.isOwner(false, true, true));
     }
+
+    @Test
+    void remainingOwnerFlagCombinationsFollowTheOwnerRule() {
+        assertFalse(LevelThreads.isOwner(false, false, true));
+        assertTrue(LevelThreads.isOwner(true, false, false));
+    }
 }

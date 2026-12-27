@@ -1,12 +1,15 @@
 package qouteall.imm_ptl.core.update;
 
 import net.minecraft.client.Minecraft;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.api.distmarker.OnlyIn;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.common.MinecraftForge;
 
 /**
  * Tells the player once per game launch, when they enter a world, that a newer release exists.
  */
+@OnlyIn(Dist.CLIENT)
 public final class UpdateCheckClient {
     private static boolean shownThisLaunch;
 

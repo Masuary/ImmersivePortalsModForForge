@@ -28,6 +28,9 @@ import java.util.UUID;
  */
 public class VaultPortal extends Portal {
     private static final int VALIDATION_INTERVAL_TICKS = 20;
+    private static final String NBT_ROLE = "vaultPortalRole";
+    private static final String NBT_VAULT_ID = "vaultId";
+    private static final String NBT_VH_BLOCK = "vaultHuntersBlock";
 
     private VaultPortalRole role = VaultPortalRole.ENTRY;
     private UUID vaultId;
@@ -91,13 +94,13 @@ public class VaultPortal extends Portal {
      * @return whether the crossing may complete
      */
     public boolean admitCrossingOnServer(ServerPlayer player, Vec3 crossingEyePos) {
-        return VaultPortalLinks.admitCrossing(player, this, crossingEyePos);
+        return VaultRules.isVaultHuntersPresent() && VaultPortalLinks.admitCrossing(player, this, crossingEyePos);
     }
 
     @Override
     public void onEntityTeleportedOnServer(Entity entity) {
         super.onEntityTeleportedOnServer(entity);
-        if (entity instanceof ServerPlayer player) {
+        if (entity instanceof ServerPlayer player && VaultRules.isVaultHuntersPresent()) {
             VaultPortalLinks.onCrossed(player, this);
         }
     }
@@ -113,6 +116,10 @@ public class VaultPortal extends Portal {
             remove(RemovalReason.DISCARDED);
             return;
         }
+        if (!VaultRules.isVaultHuntersPresent()) {
+            remove(RemovalReason.DISCARDED);
+            return;
+        }
         if (tickCount % VALIDATION_INTERVAL_TICKS == 0) {
             VaultPortalLinks.removeIfStale(this);
         }
@@ -122,10 +129,10 @@ public class VaultPortal extends Portal {
     protected void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         // a portal missing these keys was not made by VaultPortalLinks; it removes itself on its next server tick
-        if (tag.contains("vaultPortalRole") && tag.hasUUID("vaultId") && tag.contains("vaultHuntersBlock")) {
-            role = VaultPortalRole.valueOf(tag.getString("vaultPortalRole"));
-            vaultId = tag.getUUID("vaultId");
-            vaultHuntersBlock = NbtUtils.readBlockPos(tag.getCompound("vaultHuntersBlock"));
+        if (tag.contains(NBT_ROLE) && tag.hasUUID(NBT_VAULT_ID) && tag.contains(NBT_VH_BLOCK)) {
+            role = VaultPortalRole.valueOf(tag.getString(NBT_ROLE));
+            vaultId = tag.getUUID(NBT_VAULT_ID);
+            vaultHuntersBlock = NbtUtils.readBlockPos(tag.getCompound(NBT_VH_BLOCK));
         }
     }
 
@@ -133,9 +140,9 @@ public class VaultPortal extends Portal {
     protected void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         if (vaultId != null && vaultHuntersBlock != null) {
-            tag.putString("vaultPortalRole", role.name());
-            tag.putUUID("vaultId", vaultId);
-            tag.put("vaultHuntersBlock", NbtUtils.writeBlockPos(vaultHuntersBlock));
+            tag.putString(NBT_ROLE, role.name());
+            tag.putUUID(NBT_VAULT_ID, vaultId);
+            tag.put(NBT_VH_BLOCK, NbtUtils.writeBlockPos(vaultHuntersBlock));
         }
     }
 }

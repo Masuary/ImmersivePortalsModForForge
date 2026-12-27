@@ -20,6 +20,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -49,16 +50,21 @@ import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Plain frames (owner 2026-11-08): sneaking and using the toggle item ({@link PlainFrameRules}) on a lit hub frame
- * switches its vault window off for everyone, so builds keep Vault Hunters' own portal texture and players enter and
- * leave through Vault Hunters' own teleport; the same use switches it back on. Only a player who could break the frame
- * may switch it. The flag belongs to the frame, not to one lighting: it stays through every vault run and relighting
- * (Vault Hunters puts a frame out when its vault ends) and goes when a block of the frame itself is broken (owner
- * 2026-11-08). Saved with the overworld.
+ * Plain frames: sneaking and using the toggle item ({@link PlainFrameRules}) on a lit hub frame switches its vault
+ * window off for everyone, so builds keep Vault Hunters' own portal texture and players enter and leave through Vault
+ * Hunters' own teleport; the same use switches it back on. Only a player who could break the frame may switch it. The
+ * flag belongs to the frame, not to one lighting: it stays through every vault run and relighting (Vault Hunters puts
+ * a frame out when its vault ends) and goes when a block of the frame itself is broken. Saved with the overworld.
  */
 public final class PlainFrames {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final String DATA_NAME = "imm_ptl_plain_vault_frames";
+    private static final String NBT_FRAMES = "frames";
+    private static final String NBT_VAULTS = "vaults";
+    private static final String NBT_HUB = "hub";
+    private static final String NBT_MIN = "min";
+    private static final String NBT_MAX = "max";
+    private static final String NBT_NORMAL_AXIS = "normalAxis";
     private static final int CHECK_INTERVAL_TICKS = 20;
 
     private record PlainFrame(ResourceKey<Level> hubDimension, BlockPos min, BlockPos max, Direction.Axis normalAxis) {
@@ -116,7 +122,7 @@ public final class PlainFrames {
             isToggleItem(player.getMainHandItem(), toggleItem), isToggleItem(player.getOffhandItem(), toggleItem));
         BlockPos pos = event.getPos();
         BlockState state = hub.getBlockState(pos);
-        if (toggleHand == null || !(state.getBlock() instanceof VaultPortalBlock) || VaultPortalLinks.isFloorFrame(state)
+        if (toggleHand == null || !(state.getBlock() instanceof VaultPortalBlock) || VaultFrameBlocks.isFloorFrame(state)
             || ServerVaults.get(hub).isPresent()) {
             return;
         }
@@ -163,12 +169,16 @@ public final class PlainFrames {
         return switch (toggleItem.kind()) {
             case NONE -> false;
             case ITEM -> toggleItem.id().equals(ForgeRegistries.ITEMS.getKey(stack.getItem()));
-            case TAG -> stack.is(TagKey.create(Registry.ITEM_REGISTRY, toggleItem.id()));
+            case TAG -> stack.is(toggleTagKey(toggleItem));
         };
     }
 
+    private static TagKey<Item> toggleTagKey(ToggleItem toggleItem) {
+        return TagKey.create(Registry.ITEM_REGISTRY, toggleItem.id());
+    }
+
     private static boolean toggle(ServerLevel hub, BlockPos portalBlock, BlockState state, ServerPlayer player) {
-        Opening opening = VaultPortalLinks.getLitFrameOpening(hub, portalBlock, state);
+        Opening opening = VaultFrameBlocks.getLitFrameOpening(hub, portalBlock, state);
         if (opening == null) {
             LOGGER.info("{} could not switch the vault window of the frame at {} in {}: its portal is not a flat rectangle",
                 player.getName().getString(), portalBlock, hub.dimension().location());
@@ -182,7 +192,7 @@ public final class PlainFrames {
         }
         Storage frames = getStorage();
         PlainFrame plainFrame = frames.findFrame(hub.dimension(), portalBlock);
-        UUID vaultId = VaultPortalLinks.getVaultId(hub, portalBlock);
+        UUID vaultId = VaultFrameBlocks.getVaultId(hub, portalBlock);
         if (plainFrame == null) {
             frames.addFrame(new PlainFrame(hub.dimension(), opening.min(), opening.max(), opening.normalAxis()));
             if (vaultId != null) {
@@ -268,7 +278,7 @@ public final class PlainFrames {
             return;
         }
         boolean hasItems = event.getTagManager().registryOrThrow(Registry.ITEM_REGISTRY)
-            .getTag(TagKey.create(Registry.ITEM_REGISTRY, toggleItem.id()))
+            .getTag(toggleTagKey(toggleItem))
             .map(tag -> tag.size() > 0)
             .orElse(false);
         if (!hasItems) {
@@ -329,21 +339,21 @@ public final class PlainFrames {
 
         private static Storage load(CompoundTag tag) {
             Storage loaded = new Storage();
-            ListTag frameList = tag.getList("frames", Tag.TAG_COMPOUND);
+            ListTag frameList = tag.getList(NBT_FRAMES, Tag.TAG_COMPOUND);
             for (int index = 0; index < frameList.size(); index++) {
                 CompoundTag entry = frameList.getCompound(index);
-                Direction.Axis normalAxis = Direction.Axis.byName(entry.getString("normalAxis"));
+                Direction.Axis normalAxis = Direction.Axis.byName(entry.getString(NBT_NORMAL_AXIS));
                 if (normalAxis == null) {
                     throw new IllegalStateException("Saved plain vault frame without an axis: " + entry);
                 }
                 loaded.frames.add(new PlainFrame(
-                    ResourceKey.create(Registry.DIMENSION_REGISTRY, new ResourceLocation(entry.getString("hub"))),
-                    NbtUtils.readBlockPos(entry.getCompound("min")),
-                    NbtUtils.readBlockPos(entry.getCompound("max")),
+                    ResourceKey.create(Registry.DIMENSION_REGISTRY, new ResourceLocation(entry.getString(NBT_HUB))),
+                    NbtUtils.readBlockPos(entry.getCompound(NBT_MIN)),
+                    NbtUtils.readBlockPos(entry.getCompound(NBT_MAX)),
                     normalAxis
                 ));
             }
-            ListTag vaultList = tag.getList("vaults", Tag.TAG_INT_ARRAY);
+            ListTag vaultList = tag.getList(NBT_VAULTS, Tag.TAG_INT_ARRAY);
             for (Tag vault : vaultList) {
                 loaded.plainVaults.add(NbtUtils.loadUUID(vault));
             }
@@ -355,18 +365,18 @@ public final class PlainFrames {
             ListTag frameList = new ListTag();
             for (PlainFrame frame : frames) {
                 CompoundTag entry = new CompoundTag();
-                entry.putString("hub", frame.hubDimension().location().toString());
-                entry.put("min", NbtUtils.writeBlockPos(frame.min()));
-                entry.put("max", NbtUtils.writeBlockPos(frame.max()));
-                entry.putString("normalAxis", frame.normalAxis().getName());
+                entry.putString(NBT_HUB, frame.hubDimension().location().toString());
+                entry.put(NBT_MIN, NbtUtils.writeBlockPos(frame.min()));
+                entry.put(NBT_MAX, NbtUtils.writeBlockPos(frame.max()));
+                entry.putString(NBT_NORMAL_AXIS, frame.normalAxis().getName());
                 frameList.add(entry);
             }
             ListTag vaultList = new ListTag();
             for (UUID vaultId : plainVaults) {
                 vaultList.add(NbtUtils.createUUID(vaultId));
             }
-            tag.put("frames", frameList);
-            tag.put("vaults", vaultList);
+            tag.put(NBT_FRAMES, frameList);
+            tag.put(NBT_VAULTS, vaultList);
             return tag;
         }
     }

@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VaultPortalGeometryTest {
     private static final double EPSILON = 1.0E-9;
-    // the start-room portal of a VH3 Remastered vault, measured on the testnet (3 x 4 blocks, vault facing north)
+    // the start-room portal of a Vault Hunters vault (3 x 4 blocks, vault facing north)
     private static final Opening START_ROOM = new Opening(new BlockPos(22, 30, 19), new BlockPos(24, 33, 19), Direction.Axis.Z);
     // a 2 x 3 hub frame opening whose blocks run along X
     private static final Opening HUB_FRAME = new Opening(new BlockPos(499, 200, 500), new BlockPos(500, 202, 500), Direction.Axis.Z);

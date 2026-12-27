@@ -15,35 +15,40 @@ import java.util.stream.Collectors;
  * dimension id ({@code namespace:path}) or a whole namespace ({@code namespace}).
  */
 public final class PortalDimensionFilter {
-    private static volatile Set<ResourceLocation> disabledDimensions = Set.of();
-    private static volatile Set<String> disabledNamespaces = Set.of();
-    
+    private record FilterState(Set<ResourceLocation> dimensions, Set<String> namespaces) {
+        private static final FilterState EMPTY = new FilterState(Set.of(), Set.of());
+    }
+
+    private static volatile FilterState state = FilterState.EMPTY;
+
     private PortalDimensionFilter() {
     }
-    
+
     public static boolean isValidEntry(Object entry) {
         if (!(entry instanceof String text) || text.isEmpty()) {
             return false;
         }
         return ResourceLocation.isValidResourceLocation(text.contains(":") ? text : text + ":dimension");
     }
-    
+
     public static void configure(List<? extends String> entries) {
         for (String entry : entries) {
             if (!isValidEntry(entry)) {
                 throw new ResourceLocationException("Not a dimension id or namespace in portalDisabledDimensions: " + entry);
             }
         }
-        disabledDimensions = entries.stream().filter(entry -> entry.contains(":"))
+        Set<ResourceLocation> dimensions = entries.stream().filter(entry -> entry.contains(":"))
             .map(ResourceLocation::new).collect(Collectors.toUnmodifiableSet());
-        disabledNamespaces = entries.stream().filter(entry -> !entry.contains(":"))
+        Set<String> namespaces = entries.stream().filter(entry -> !entry.contains(":"))
             .collect(Collectors.toUnmodifiableSet());
+        state = new FilterState(dimensions, namespaces);
     }
-    
+
     public static boolean isDisabled(ResourceLocation dimension) {
-        return disabledDimensions.contains(dimension) || disabledNamespaces.contains(dimension.getNamespace());
+        FilterState current = state;
+        return current.dimensions().contains(dimension) || current.namespaces().contains(dimension.getNamespace());
     }
-    
+
     public static boolean isPortalDisabled(ResourceKey<Level> from, ResourceKey<Level> to) {
         return isDisabled(from.location()) || isDisabled(to.location());
     }

@@ -1,7 +1,6 @@
 package qouteall.imm_ptl.core.compat.vault_hunters;
 
 import iskallia.vault.block.VaultPortalBlock;
-import iskallia.vault.block.entity.VaultPortalTileEntity;
 import iskallia.vault.core.vault.ClassicPortalLogic;
 import iskallia.vault.core.vault.EntityState;
 import iskallia.vault.core.vault.PortalData;
@@ -11,6 +10,7 @@ import iskallia.vault.core.vault.WorldManager;
 import iskallia.vault.core.vault.player.Listeners;
 import iskallia.vault.core.world.storage.VirtualWorld;
 import iskallia.vault.entity.entity.SpiritEntity;
+import iskallia.vault.item.crystal.CrystalData;
 import iskallia.vault.util.ServerScheduler;
 import iskallia.vault.world.data.ServerVaults;
 import net.minecraft.core.BlockPos;
@@ -23,10 +23,7 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.NetherPortalBlock;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
@@ -44,7 +41,6 @@ import qouteall.imm_ptl.core.compat.vault_hunters.VaultRules.VaultPortalRole;
 import qouteall.imm_ptl.core.portal.PortalDimensionFilter;
 
 import javax.annotation.Nullable;
-import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -54,10 +50,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
-import java.util.function.Predicate;
 
 /**
- * See-through vault portals (V2/V3): once a hub frame has a vault, its opening gets a two-way window to the vault's
+ * See-through vault portals: once a hub frame has a vault, its opening gets a two-way window to the vault's
  * start-room portal. Each crossing runs Vault Hunters' own logic for the Vault Hunters portal block behind the window
  * (frame: join checks and the runner entry, start room: portal collide, i.e. bail and exit objectives) and only the
  * teleport is Immersive Portals': VH's touch is skipped while a player walks up to a window, its recall teleport on an
@@ -82,8 +77,6 @@ public final class VaultPortalLinks {
     private static final TicketType<ChunkPos> START_ROOM_TICKET = TicketType.create(
         "imm_ptl_vault_start_room", Comparator.comparingLong(ChunkPos::toLong), (int) PENDING_LINK_TIMEOUT_TICKS + RESOLVE_INTERVAL_TICKS * 2
     );
-    // Vault Hunters frames are at most 21 x 21 blocks inside
-    private static final int MAX_FRAME_BLOCKS = 21 * 21;
     private static final double LINK_SEARCH_RADIUS = 24;
     // a player whose widened box is at a window and who is still in front of it is about to cross it; Vault Hunters'
     // touch fires about 0.3 blocks before the eye reaches the plane, so the box is widened by that much
@@ -142,13 +135,6 @@ public final class VaultPortalLinks {
         return crossingPlayer != null && entity == crossingPlayer;
     }
 
-    // Floor frames come from Vault Hunters Remastered or BetterVaultPortals (Wold's Vaults), which both add a "horizontal"
-    // property; plain Vault Hunters has no VaultPortalBlock.HORIZONTAL
-    public static boolean isFloorFrame(BlockState frameState) {
-        return frameState.getBlock().getStateDefinition().getProperty("horizontal") instanceof BooleanProperty horizontal
-            && frameState.getValue(horizontal);
-    }
-
     /**
      * A player walking up to a window of this portal's vault is handled by the window's crossing, so Vault Hunters'
      * touch must not join or bail them first. A player who stays behind the window plane without crossing (the client
@@ -181,16 +167,17 @@ public final class VaultPortalLinks {
         if (isCrossing(player) || ServerVaults.get(level).isPresent()) {
             return;
         }
-        UUID vaultId = getVaultId(level, pos);
+        UUID vaultId = VaultFrameBlocks.getVaultId(level, pos);
         // windows of a chunk whose entities are not loaded yet would not be found, and be made a second time
         if (vaultId == null || pendingLinks.containsKey(vaultId) || unlinkableVaults.contains(vaultId)
             || !level.areEntitiesLoaded(ChunkPos.asLong(pos)) || ServerVaults.get(vaultId).isEmpty()
             || PlainFrames.isPlain(level, pos) || hasWindow(level, pos, vaultId, VaultPortalRole.ENTRY)) {
             return;
         }
-        if (level.getBlockEntity(pos) instanceof VaultPortalTileEntity tile) {
-            String objectiveType = tile.getData().map(VaultPreviews::getObjectiveType).orElse("");
-            if (VaultPreviewRules.hasNoEntrancePortal(objectiveType)) {
+        CrystalData crystal = VaultFrameBlocks.getCrystal(level, pos);
+        if (crystal != null) {
+            String objectiveType = VaultFrameBlocks.getObjectiveType(crystal);
+            if (VaultRules.hasNoEntrancePortal(objectiveType)) {
                 unlinkableVaults.add(vaultId);
                 impossible(vaultId, "its objective (%s) has no start-room entrance portal".formatted(objectiveType));
                 return;
@@ -223,7 +210,7 @@ public final class VaultPortalLinks {
     public static void removeIfStale(VaultPortal portal) {
         boolean vaultExists = ServerVaults.get(portal.getVaultId()).isPresent();
         boolean frameIntact = portal.getRole() == VaultPortalRole.ENTRY
-            ? portal.getVaultId().equals(getVaultId(portal.level, portal.getVaultHuntersBlock()))
+            ? VaultFrameBlocks.isFrameOf(portal.level, portal.getVaultHuntersBlock(), portal.getVaultId())
             : isStartRoomPortalIntact(portal);
         boolean isTurnedOff = PortalDimensionFilter.isPortalDisabled(portal.level.dimension(), portal.dimensionTo);
         boolean isFramePlain = PlainFrames.isVaultPlain(portal.getVaultId());
@@ -261,7 +248,7 @@ public final class VaultPortalLinks {
         if (portal.getRole() == VaultPortalRole.EXIT && VaultRules.isExitTooSoonAfterEntry(getTicksSince(lastWindowEntryTick, player))) {
             return logCrossing(false, player, portal, "the player has only just come in");
         }
-        boolean wasListener = isListener(vault, player);
+        boolean wasListener = VaultFrameBlocks.isListener(vault, player);
         crossingPlayer = player;
         try {
             state.entityInside(portal.level, block, player);
@@ -269,7 +256,7 @@ public final class VaultPortalLinks {
         finally {
             crossingPlayer = null;
         }
-        boolean admitted = VaultRules.isVaultPortalCrossingAdmitted(portal.getRole(), wasListener, isListener(vault, player));
+        boolean admitted = VaultRules.isVaultPortalCrossingAdmitted(portal.getRole(), wasListener, VaultFrameBlocks.isListener(vault, player));
         if (admitted && portal.getRole() == VaultPortalRole.ENTRY) {
             lastWindowEntryTick.put(player, player.server.getTickCount());
         }
@@ -380,22 +367,22 @@ public final class VaultPortalLinks {
             return LinkAttempt.WAITING;
         }
 
-        Opening entranceOpening = getEntranceOpening(entrance);
-        Direction arrival = entranceOpening == null ? null : getArrivalDirection(world, entranceOpening, worldManager.get(WorldManager.FACING));
+        Opening entranceOpening = VaultFrameBlocks.getEntranceOpening(entrance);
+        Direction arrival = entranceOpening == null ? null : VaultFrameBlocks.getArrivalDirection(world, entranceOpening, worldManager.get(WorldManager.FACING));
         BlockState frameState = hub.getBlockState(link.touchedBlock());
         if (entranceOpening == null || arrival == null) {
             return impossible(vaultId, "its start-room portal %s..%s is not a flat wall portal with one open side"
                 .formatted(entrance.get(PortalData.MIN), entrance.get(PortalData.MAX)));
         }
-        if (!(frameState.getBlock() instanceof VaultPortalBlock) || isFloorFrame(frameState)) {
+        if (!(frameState.getBlock() instanceof VaultPortalBlock) || VaultFrameBlocks.isFloorFrame(frameState)) {
             return impossible(vaultId, "its hub frame is a floor frame or gone");
         }
-        Opening frameOpening = getFrameOpening(hub, link.touchedBlock(), vaultId, frameState);
+        Opening frameOpening = VaultFrameBlocks.getFrameOpening(hub, link.touchedBlock(), vaultId, frameState);
         if (frameOpening == null) {
             return impossible(vaultId, "its hub frame at %s is not a flat rectangle".formatted(link.touchedBlock()));
         }
-        BlockPos frameBlock = getBottomCentreBlock(frameOpening);
-        BlockPos entranceBlock = getBottomCentreBlock(entranceOpening);
+        BlockPos frameBlock = VaultFrameBlocks.getBottomCentreBlock(frameOpening);
+        BlockPos entranceBlock = VaultFrameBlocks.getBottomCentreBlock(entranceOpening);
         // a frame switched back from plain can still have its exit window: it goes on its next check, which an exit
         // window in an unloaded start room never had
         boolean hasEntryWindows = hasWindow(hub, frameBlock, vaultId, VaultPortalRole.ENTRY);
@@ -404,7 +391,7 @@ public final class VaultPortalLinks {
             return LinkAttempt.LINKED;
         }
 
-        Direction creatorSide = getSideOf(frameOpening, link.touchPosition());
+        Direction creatorSide = VaultFrameBlocks.getSideOf(frameOpening, link.touchPosition());
         if (!hasEntryWindows) {
             for (Direction viewerSide : new Direction[]{creatorSide, creatorSide.getOpposite()}) {
                 Placement entry = VaultPortalGeometry.placeEntry(frameOpening, viewerSide, entranceOpening, arrival);
@@ -427,111 +414,6 @@ public final class VaultPortalLinks {
         return LinkAttempt.IMPOSSIBLE;
     }
 
-    // a wall portal one block thick along X or Z (not both, which would be a single column)
-    @Nullable
-    private static Opening getEntranceOpening(PortalData entrance) {
-        BlockPos min = entrance.get(PortalData.MIN);
-        BlockPos max = entrance.get(PortalData.MAX);
-        boolean isThinAlongX = getThickness(min, max, Direction.Axis.X) == 1;
-        boolean isThinAlongZ = getThickness(min, max, Direction.Axis.Z) == 1;
-        if (isThinAlongX == isThinAlongZ || getThickness(min, max, Direction.Axis.Y) < 2) {
-            return null;
-        }
-        return new Opening(min, max, isThinAlongZ ? Direction.Axis.Z : Direction.Axis.X);
-    }
-
-    @Nullable
-    private static Direction getArrivalDirection(ServerLevel world, Opening entrance, Direction vaultFacing) {
-        BlockPos bottom = getBottomCentreBlock(entrance);
-        Direction positive = Direction.fromAxisAndDirection(entrance.normalAxis(), Direction.AxisDirection.POSITIVE);
-        return VaultPortalGeometry.getArrivalDirection(vaultFacing, entrance.normalAxis(),
-            isWalkable(world, bottom.relative(positive)), isWalkable(world, bottom.relative(positive.getOpposite())));
-    }
-
-    private static boolean isWalkable(ServerLevel world, BlockPos feet) {
-        return isFree(world, feet) && isFree(world, feet.above());
-    }
-
-    private static boolean isFree(ServerLevel world, BlockPos pos) {
-        return world.getBlockState(pos).getCollisionShape(world, pos).isEmpty();
-    }
-
-    // the connected portal blocks of this vault around the touched one
-    @Nullable
-    private static Opening getFrameOpening(ServerLevel hub, BlockPos touchedBlock, UUID vaultId, BlockState frameState) {
-        return getOpening(hub, touchedBlock, frameState, pos -> vaultId.equals(getVaultId(hub, pos)));
-    }
-
-    // the connected Vault Hunters portal blocks around this one, whether or not the frame has a vault yet
-    @Nullable
-    static Opening getLitFrameOpening(ServerLevel hub, BlockPos portalBlock, BlockState frameState) {
-        return getOpening(hub, portalBlock, frameState, pos -> hub.getBlockState(pos).getBlock() instanceof VaultPortalBlock);
-    }
-
-    // the frame blocks' axis is the plane's width
-    @Nullable
-    private static Opening getOpening(ServerLevel hub, BlockPos touchedBlock, BlockState frameState, Predicate<BlockPos> isPartOfFrame) {
-        Direction.Axis widthAxis = frameState.getValue(NetherPortalBlock.AXIS);
-        Direction.Axis normalAxis = widthAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
-        Set<BlockPos> blocks = collectFrameBlocks(touchedBlock, isPartOfFrame);
-        if (blocks == null) {
-            return null;
-        }
-        BlockPos min = blocks.stream().reduce(touchedBlock, VaultPortalLinks::minCorner);
-        BlockPos max = blocks.stream().reduce(touchedBlock, VaultPortalLinks::maxCorner);
-        long boxVolume = (long) (max.getX() - min.getX() + 1) * (max.getY() - min.getY() + 1) * (max.getZ() - min.getZ() + 1);
-        if (getThickness(min, max, normalAxis) != 1 || boxVolume != blocks.size()) {
-            return null;
-        }
-        return new Opening(min, max, normalAxis);
-    }
-
-    @Nullable
-    private static Set<BlockPos> collectFrameBlocks(BlockPos start, Predicate<BlockPos> isPartOfFrame) {
-        Set<BlockPos> found = new HashSet<>();
-        ArrayDeque<BlockPos> queue = new ArrayDeque<>();
-        queue.add(start.immutable());
-        found.add(start.immutable());
-        while (!queue.isEmpty()) {
-            BlockPos current = queue.poll();
-            for (Direction direction : Direction.values()) {
-                BlockPos next = current.relative(direction);
-                if (!found.contains(next) && isPartOfFrame.test(next)) {
-                    if (found.size() >= MAX_FRAME_BLOCKS) {
-                        return null;
-                    }
-                    found.add(next);
-                    queue.add(next);
-                }
-            }
-        }
-        return found;
-    }
-
-    private static int getThickness(BlockPos min, BlockPos max, Direction.Axis axis) {
-        return max.get(axis) - min.get(axis) + 1;
-    }
-
-    private static BlockPos minCorner(BlockPos a, BlockPos b) {
-        return new BlockPos(Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()), Math.min(a.getZ(), b.getZ()));
-    }
-
-    private static BlockPos maxCorner(BlockPos a, BlockPos b) {
-        return new BlockPos(Math.max(a.getX(), b.getX()), Math.max(a.getY(), b.getY()), Math.max(a.getZ(), b.getZ()));
-    }
-
-    private static Direction getSideOf(Opening opening, Vec3 position) {
-        double plane = opening.bottomCentre().get(opening.normalAxis());
-        Direction.AxisDirection axisDirection = position.get(opening.normalAxis()) >= plane
-            ? Direction.AxisDirection.POSITIVE : Direction.AxisDirection.NEGATIVE;
-        return Direction.fromAxisAndDirection(opening.normalAxis(), axisDirection);
-    }
-
-    private static BlockPos getBottomCentreBlock(Opening opening) {
-        Vec3 bottomCentre = opening.bottomCentre();
-        return new BlockPos(Math.floor(bottomCentre.x), opening.min().getY(), Math.floor(bottomCentre.z));
-    }
-
     private static boolean hasWindow(Level level, BlockPos pos, UUID vaultId, VaultPortalRole role) {
         return !level.getEntitiesOfClass(VaultPortal.class, new AABB(pos).inflate(LINK_SEARCH_RADIUS),
             portal -> portal.getRole() == role && vaultId.equals(portal.getVaultId())).isEmpty();
@@ -540,21 +422,6 @@ public final class VaultPortalLinks {
     // Vault Hunters' portals inside a vault carry no crystal; their vault is the level's
     @Nullable
     private static UUID getPortalVaultId(Level level, BlockPos pos) {
-        return ServerVaults.get(level).map(vault -> vault.get(Vault.ID)).orElseGet(() -> getVaultId(level, pos));
-    }
-
-    @Nullable
-    static UUID getVaultId(Level level, BlockPos pos) {
-        BlockEntity blockEntity = level.getBlockEntity(pos);
-        if (!(blockEntity instanceof VaultPortalTileEntity tile)) {
-            return null;
-        }
-        return tile.getData().map(crystal -> crystal.getProperties().getVaultId()).orElse(null);
-    }
-
-    private static boolean isListener(Vault vault, ServerPlayer player) {
-        return vault.getOptional(Vault.LISTENERS)
-            .map(listeners -> listeners.contains(player.getUUID()))
-            .orElse(false);
+        return ServerVaults.get(level).map(vault -> vault.get(Vault.ID)).orElseGet(() -> VaultFrameBlocks.getVaultId(level, pos));
     }
 }

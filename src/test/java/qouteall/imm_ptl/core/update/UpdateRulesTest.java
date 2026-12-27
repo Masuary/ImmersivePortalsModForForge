@@ -59,14 +59,31 @@ class UpdateRulesTest {
     }
 
     @Test
+    void recommendedTakesPrecedenceOverNewerLatest() {
+        String json = """
+            {
+              "promos": {
+                "1.18.2-recommended": "1.4.20-vh3r.8",
+                "1.18.2-latest": "1.4.20-vh3r.9"
+              }
+            }
+            """;
+        Optional<AvailableUpdate> update = UpdateRules.findNewerRelease(json, "1.18.2", "1.4.20-vh3r.7");
+        assertTrue(update.isPresent());
+        assertEquals("1.4.20-vh3r.8", update.get().version());
+    }
+
+    @Test
     void anotherMinecraftVersionGetsNothing() {
         assertFalse(UpdateRules.findNewerRelease(UPDATE_JSON, "1.19.2", "1.4.20-vh3r.1").isPresent());
     }
 
     @Test
     void textThatIsNoUpdateJsonIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> UpdateRules.findNewerRelease("", "1.18.2", "1.0"));
         assertThrows(IllegalArgumentException.class, () -> UpdateRules.findNewerRelease("<html>", "1.18.2", "1.0"));
         assertThrows(IllegalArgumentException.class, () -> UpdateRules.findNewerRelease("[]", "1.18.2", "1.0"));
         assertThrows(IllegalArgumentException.class, () -> UpdateRules.findNewerRelease("{}", "1.18.2", "1.0"));
+        assertThrows(IllegalArgumentException.class, () -> UpdateRules.findNewerRelease("{\"promos\": null}", "1.18.2", "1.0"));
     }
 }

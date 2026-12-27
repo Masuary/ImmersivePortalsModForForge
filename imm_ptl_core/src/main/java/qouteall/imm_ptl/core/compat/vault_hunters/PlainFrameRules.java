@@ -10,7 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Plain frames (owner 2026-11-08): a player who may break a lit hub frame can switch its vault window off by sneaking
+ * Plain frames: a player who may break a lit hub frame can switch its vault window off by sneaking
  * and using the configured toggle item on it, so everyone sees and uses Vault Hunters' own portal there. Pure, without
  * Vault Hunters classes, so it is unit tested; {@link PlainFrames} acts on it.
  */

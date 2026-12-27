@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-// Catalogue numbers refer to section 4 of the research report 03-vh-portals-interaction.md
 class VaultRulesTest {
     private static final ResourceLocation OVERWORLD = new ResourceLocation("minecraft", "overworld");
     private static final ResourceLocation NETHER = new ResourceLocation("minecraft", "the_nether");
@@ -26,14 +25,19 @@ class VaultRulesTest {
         assertFalse(VaultRules.isVaultLevel(new ResourceLocation("othermod", "vault_1")));
     }
 
-    // 4.9 items, 4.10 pearls, 4.16 spectators, 4.17 walk-ins: nothing crosses from the hub into a vault
+    @Test
+    void arenaObjectivesHaveNoEntrancePortal() {
+        assertTrue(VaultRules.hasNoEntrancePortal("raid"));
+        assertTrue(VaultRules.hasNoEntrancePortal("rebirth"));
+        assertFalse(VaultRules.hasNoEntrancePortal("cake"));
+    }
+
     @Test
     void crossingIntoAVaultIsRejected() {
         assertTrue(VaultRules.involvesVaultHuntersDimension(OVERWORLD, VAULT));
         assertTrue(VaultRules.involvesVaultHuntersDimension(OVERWORLD, ARENA));
     }
 
-    // 4.5-4.8 projectiles, mobs and loot, 4.16 spectators, 4.18 runners: nothing crosses out of a vault
     @Test
     void crossingOutOfAVaultIsRejected() {
         assertTrue(VaultRules.involvesVaultHuntersDimension(VAULT, OVERWORLD));
@@ -46,7 +50,6 @@ class VaultRulesTest {
         assertFalse(VaultRules.involvesVaultHuntersDimension(OVERWORLD, OVERWORLD));
     }
 
-    // 4.1-4.4 outsiders breaking, placing, opening and using vault blocks; 4.12 runners using hub blocks
     @Test
     void remoteBlockActionsTouchingAVaultAreRejected() {
         assertTrue(VaultRules.involvesVaultHuntersDimension(OVERWORLD, VAULT));
@@ -54,7 +57,6 @@ class VaultRulesTest {
         assertTrue(VaultRules.involvesVaultHuntersDimension(VAULT, VAULT));
     }
 
-    // 4.19 IP's own cross-portal reach was 24 blocks
     @Test
     void remoteReachNeverExceedsTheVaultCap() {
         assertEquals(4.5, VaultRules.capRemoteReach(4.5));
@@ -69,7 +71,6 @@ class VaultRulesTest {
         assertFalse(VaultRules.shouldReturnFromVaultLevel(presence, 1000));
     }
 
-    // 4.15, 4.17 a non-listener in a running vault is returned once the grace period is over
     @Test
     void nonListenersAreReturnedAfterTheGracePeriod() {
         VaultPresence presence = VaultRules.classifyPresence(VAULT, true, false, false, false);
@@ -91,6 +92,7 @@ class VaultRulesTest {
     void everyoneLeavesALevelWhoseVaultIsGone() {
         assertEquals(VaultPresence.VAULT_GONE, VaultRules.classifyPresence(VAULT, false, false, false, false));
         assertEquals(VaultPresence.VAULT_GONE, VaultRules.classifyPresence(VAULT, false, false, true, false));
+        assertFalse(VaultRules.shouldReturnFromVaultLevel(VaultPresence.VAULT_GONE, VaultRules.NON_LISTENER_GRACE_TICKS - 1));
         assertTrue(VaultRules.shouldReturnFromVaultLevel(VaultPresence.VAULT_GONE, VaultRules.NON_LISTENER_GRACE_TICKS));
     }
 
@@ -100,17 +102,16 @@ class VaultRulesTest {
         assertEquals(VaultPresence.EXEMPT, VaultRules.classifyPresence(VAULT, false, false, false, true));
     }
 
-    // V2/V3: a vault portal crossing is predicted, everything else into or out of a vault is not
     @Test
     void onlyVaultPortalCrossingsIntoOrOutOfAVaultArePredicted() {
         assertTrue(VaultRules.mayPredictCrossing(OVERWORLD, VAULT, true));
         assertTrue(VaultRules.mayPredictCrossing(VAULT, OVERWORLD, true));
         assertFalse(VaultRules.mayPredictCrossing(OVERWORLD, VAULT, false));
         assertFalse(VaultRules.mayPredictCrossing(VAULT, OVERWORLD, false));
+        assertFalse(VaultRules.mayPredictCrossing(OVERWORLD, ARENA, false));
         assertTrue(VaultRules.mayPredictCrossing(OVERWORLD, NETHER, false));
     }
 
-    // 4.16 spectators and every non-player keep out of vault portals
     @Test
     void onlyNonSpectatorPlayersUseVaultPortals() {
         assertTrue(VaultRules.mayUseVaultPortal(true, false));
@@ -118,7 +119,6 @@ class VaultRulesTest {
         assertFalse(VaultRules.mayUseVaultPortal(false, false));
     }
 
-    // V2: the crossing runs Vault Hunters' join; only a join that made the player a runner lets them in
     @Test
     void entryIsAdmittedOnlyWhenTheJoinMadeANewRunner() {
         assertTrue(VaultRules.isVaultPortalCrossingAdmitted(VaultPortalRole.ENTRY, false, true));
@@ -128,7 +128,6 @@ class VaultRulesTest {
         assertFalse(VaultRules.isVaultPortalCrossingAdmitted(VaultPortalRole.ENTRY, true, true));
     }
 
-    // V3: the crossing runs Vault Hunters' portal collide; only a bail or exit that removed the runner lets them out
     @Test
     void exitIsAdmittedOnlyWhenVaultHuntersRemovedTheRunner() {
         assertTrue(VaultRules.isVaultPortalCrossingAdmitted(VaultPortalRole.EXIT, true, false));
@@ -141,6 +140,7 @@ class VaultRulesTest {
     // a runner arrives right at the start-room window; stepping back within three seconds does not bail them
     @Test
     void anExitRightAfterAWindowEntryIsHeldBack() {
+        assertFalse(VaultRules.isExitTooSoonAfterEntry(-1));
         assertTrue(VaultRules.isExitTooSoonAfterEntry(0));
         assertTrue(VaultRules.isExitTooSoonAfterEntry(VaultRules.EXIT_AFTER_ENTRY_DELAY_TICKS - 1));
         assertFalse(VaultRules.isExitTooSoonAfterEntry(VaultRules.EXIT_AFTER_ENTRY_DELAY_TICKS));

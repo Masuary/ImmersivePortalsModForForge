@@ -17,8 +17,13 @@ public final class VaultPreviewRules {
         timeout
     }
 
-    private static Mode mode = Mode.untilBroken;
-    private static int timeoutMinutes = 5;
+    private static final int DEFAULT_TIMEOUT_MINUTES = 5;
+    private static final String OBJECTIVE_PERSONAL = "personal";
+
+    private record Settings(Mode mode, int timeoutMinutes) {
+    }
+
+    private static volatile Settings settings = new Settings(Mode.untilBroken, DEFAULT_TIMEOUT_MINUTES);
 
     private VaultPreviewRules() {
     }
@@ -27,22 +32,19 @@ public final class VaultPreviewRules {
         if (configuredTimeoutMinutes < 1) {
             throw new IllegalArgumentException("vaultPreviewTimeoutMinutes must be at least 1, was " + configuredTimeoutMinutes);
         }
-        mode = configuredMode;
-        timeoutMinutes = configuredTimeoutMinutes;
+        settings = new Settings(configuredMode, configuredTimeoutMinutes);
     }
 
     public static Mode getMode() {
-        return mode;
+        return settings.mode();
     }
 
     // Wold's Vaults objectives whose logic runs as soon as the vault exists, before any runner is inside (Corrupted
     // sets its global corruption state, Hyper rolls objectives and counts its event timer)
     private static final Set<String> OBJECTIVES_STARTING_WITHOUT_RUNNERS = Set.of("corrupted", "hyper");
-    // Vault Hunters objectives that spawn players into an arena with no ClassicPortalLogic.ENTRANCE portal
-    private static final Set<String> OBJECTIVES_WITHOUT_ENTRANCE_PORTAL = Set.of("raid", "rebirth");
 
     public static boolean hasNoEntrancePortal(String objectiveType) {
-        return OBJECTIVES_WITHOUT_ENTRANCE_PORTAL.contains(objectiveType);
+        return VaultRules.hasNoEntrancePortal(objectiveType);
     }
 
     /**
@@ -50,7 +52,7 @@ public final class VaultPreviewRules {
      * Rebirth) and Personal vaults deliberately keep the clock hidden.
      */
     public static boolean shouldRestoreHiddenClock(boolean isClockVisible, boolean isClockInfinite, String objectiveKey) {
-        return !isClockVisible && !isClockInfinite && !"personal".equals(objectiveKey);
+        return !isClockVisible && !isClockInfinite && !OBJECTIVE_PERSONAL.equals(objectiveKey);
     }
 
     /**
@@ -80,6 +82,7 @@ public final class VaultPreviewRules {
     }
 
     public static boolean isExpiredNow(long createdAtGameTime, long nowGameTime) {
-        return isExpired(mode, timeoutMinutes, createdAtGameTime, nowGameTime);
+        Settings current = settings;
+        return isExpired(current.mode(), current.timeoutMinutes(), createdAtGameTime, nowGameTime);
     }
 }

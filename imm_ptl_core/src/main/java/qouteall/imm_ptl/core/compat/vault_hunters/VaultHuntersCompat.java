@@ -5,6 +5,7 @@ import iskallia.vault.world.data.ServerVaults;
 import iskallia.vault.world.data.VaultSpectatorData;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.TextComponent;
 import net.minecraft.resources.ResourceLocation;
@@ -16,12 +17,12 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityTravelToDimensionEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import qouteall.imm_ptl.core.IPGlobal;
 import qouteall.imm_ptl.core.compat.vault_hunters.VaultRules.VaultPresence;
-import qouteall.q_misc_util.Helper;
 import qouteall.q_misc_util.dimension.DynamicDimensionsImpl;
 import qouteall.q_misc_util.my_util.LimitedLogger;
 
@@ -30,10 +31,10 @@ import java.util.Optional;
 import java.util.WeakHashMap;
 
 /**
- * Vault Hunters rules that need its classes: vault levels are entered and left only through Vault Hunters (V1, vault
+ * Vault Hunters rules that need its classes: vault levels are entered and left only through Vault Hunters (vault
  * portals run Vault Hunters' own portal logic, see {@link VaultPortalLinks}),
  * and players without a right to be in a vault level (not a runner, spectator or operator) are sent out of it the
- * way Vault Hunters does it for orphaned vault levels and spectators (V5). Only initialised when the_vault is loaded.
+ * way Vault Hunters does it for orphaned vault levels and spectators. Only initialised when the_vault is loaded.
  */
 public final class VaultHuntersCompat {
     private static final Logger LOGGER = LogManager.getLogger();
@@ -46,6 +47,7 @@ public final class VaultHuntersCompat {
     public static void init() {
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, VaultHuntersCompat::onTravelToDimension);
         MinecraftForge.EVENT_BUS.addListener(VaultHuntersCompat::onPlayerTick);
+        MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> ticksWithoutRightToStay.clear());
         DynamicDimensionsImpl.externalDimensionRemovedSignal.connect(VaultHuntersCompat::onLevelRemoved);
         VaultPortalLinks.init();
         VaultPreviews.init();
@@ -54,13 +56,7 @@ public final class VaultHuntersCompat {
 
     public static boolean isNonListenerInVault(ServerPlayer player) {
         Optional<Vault> vault = ServerVaults.get(player.getLevel());
-        return vault.isPresent() && !isListener(vault.get(), player);
-    }
-
-    private static boolean isListener(Vault vault, ServerPlayer player) {
-        return vault.getOptional(Vault.LISTENERS)
-            .map(listeners -> listeners.contains(player.getUUID()))
-            .orElse(false);
+        return vault.isPresent() && !VaultFrameBlocks.isListener(vault.get(), player);
     }
 
     private static void onTravelToDimension(EntityTravelToDimensionEvent event) {
@@ -114,8 +110,8 @@ public final class VaultHuntersCompat {
         return VaultRules.classifyPresence(
             dimension,
             vault.isPresent(),
-            vault.map(presentVault -> isListener(presentVault, player)).orElse(false),
-            player.isSpectator() || player.hasPermissions(2),
+            vault.map(presentVault -> VaultFrameBlocks.isListener(presentVault, player)).orElse(false),
+            player.isSpectator() || player.hasPermissions(Commands.LEVEL_GAMEMASTERS),
             player.isDeadOrDying() || isTeleporting
         );
     }
@@ -142,8 +138,8 @@ public final class VaultHuntersCompat {
 
     // Vault Hunters spectators go back to where they started spectating, everyone else to their spawn point
     private static void sendOutOfVaultLevel(ServerPlayer player, String reason) {
-        Helper.log("Sending %s out of %s: %s"
-            .formatted(player.getName().getString(), player.level.dimension().location(), reason));
+        LOGGER.info("Sending {} out of {}: {}",
+            player.getName().getString(), player.level.dimension().location(), reason);
         if (VaultSpectatorData.get(player.server).isPlayerSpectating(player.getUUID())) {
             VaultSpectatorData.stopSpectating(player.getUUID());
         }

@@ -47,6 +47,8 @@ class PortalDimensionFilterTest {
         assertFalse(PortalDimensionFilter.isValidEntry("The Vault"));
         assertFalse(PortalDimensionFilter.isValidEntry(""));
         assertFalse(PortalDimensionFilter.isValidEntry(42));
+        PortalDimensionFilter.configure(List.of("minecraft:the_nether"));
         assertThrows(ResourceLocationException.class, () -> PortalDimensionFilter.configure(List.of("Not:Valid")));
+        assertTrue(PortalDimensionFilter.isDisabled(new ResourceLocation("minecraft", "the_nether")));
     }
 }

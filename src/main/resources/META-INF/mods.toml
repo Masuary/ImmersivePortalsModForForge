@@ -36,6 +36,7 @@ The core does not change vanilla nether portal and end portal mechanics.
 modId="q_misc_util"
 version="${file.jarVersion}"
 displayName="QMiscUtil"
+displayURL="https://www.curseforge.com/projects/1787636"
 logoFile="icon.png"
 authors="qouteall"
 credits="Nick1st (Trying to keep the forge version alive), Masuary (Vault Hunters edition)"

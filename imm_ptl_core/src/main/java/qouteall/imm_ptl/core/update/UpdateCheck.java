@@ -2,6 +2,7 @@ package qouteall.imm_ptl.core.update;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
+import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -140,7 +141,8 @@ public final class UpdateCheck {
 
     // a singleplayer host learns about it from the client's own chat line
     private static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getPlayer() instanceof ServerPlayer player) || !player.server.isDedicatedServer() || !player.hasPermissions(2)) {
+        if (!(event.getPlayer() instanceof ServerPlayer player) || !player.server.isDedicatedServer()
+            || !player.hasPermissions(Commands.LEVEL_GAMEMASTERS)) {
             return;
         }
         MinecraftServer server = player.server;

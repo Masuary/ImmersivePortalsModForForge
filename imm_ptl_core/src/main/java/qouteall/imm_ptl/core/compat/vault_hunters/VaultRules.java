@@ -3,6 +3,8 @@ package qouteall.imm_ptl.core.compat.vault_hunters;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.fml.ModList;
 
+import java.util.Set;
+
 /**
  * Vault Hunters rules for portal crossings and cross-portal block actions. Decided on dimension ids only, so this
  * class never loads Vault Hunters classes and also runs on the client and without Vault Hunters.
@@ -21,6 +23,7 @@ public final class VaultRules {
     // the server sees a crossing player up to a tick of movement past a window before the crossing itself arrives;
     // Vault Hunters' own touch takes over only from a player who stays behind the window this long without crossing
     public static final int WINDOW_FALLBACK_DELAY_TICKS = 20;
+    private static final Set<String> OBJECTIVES_WITHOUT_ENTRANCE_PORTAL = Set.of("raid", "rebirth");
 
     public enum VaultPresence {
         OUTSIDE_VAULT_LEVEL,
@@ -49,6 +52,10 @@ public final class VaultRules {
 
     public static boolean isVaultLevel(ResourceLocation dimension) {
         return isVaultHuntersDimension(dimension) && dimension.getPath().startsWith("vault_");
+    }
+
+    public static boolean hasNoEntrancePortal(String objectiveType) {
+        return OBJECTIVES_WITHOUT_ENTRANCE_PORTAL.contains(objectiveType);
     }
 
     /**

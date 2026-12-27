@@ -10,29 +10,29 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  */
 public class WaitableSharedQueue<T> extends ConcurrentLinkedQueue<T> {
     private final ConcurrentLinkedQueue<Runnable> waiters = new ConcurrentLinkedQueue<>();
-    
+
     public WaitableSharedQueue(List<T> elements) {
         super(elements);
     }
-    
+
     @Override
     public boolean offer(T element) {
         boolean isAdded = super.offer(element);
         wakeWaiters();
         return isAdded;
     }
-    
+
     @Override
     public boolean addAll(Collection<? extends T> elements) {
         boolean isChanged = super.addAll(elements);
         wakeWaiters();
         return isChanged;
     }
-    
+
     @Override
     public void clear() {
     }
-    
+
     /**
      * Runs {@code wakeUp} once, when an element is added or at once if the queue is not empty.
      */
@@ -43,7 +43,7 @@ public class WaitableSharedQueue<T> extends ConcurrentLinkedQueue<T> {
             wakeWaiters();
         }
     }
-    
+
     private void wakeWaiters() {
         Runnable wakeUp;
         while ((wakeUp = waiters.poll()) != null) {

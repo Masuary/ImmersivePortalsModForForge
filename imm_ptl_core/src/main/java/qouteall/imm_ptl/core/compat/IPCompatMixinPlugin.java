@@ -1,6 +1,7 @@
 package qouteall.imm_ptl.core.compat;
 
 import net.minecraftforge.fml.loading.LoadingModList;
+import net.minecraftforge.fml.loading.moddiscovery.ModFileInfo;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -46,7 +47,7 @@ public class IPCompatMixinPlugin implements IMixinConfigPlugin {
         }
 
         if (mixinClassName.endsWith("MixinVaultPortalExtent")) {
-            var vaultMod = LoadingModList.get().getModFileById("the_vault");
+            ModFileInfo vaultMod = LoadingModList.get().getModFileById("the_vault");
             return vaultMod != null
                 && Files.exists(vaultMod.getFile().findResource("iskallia/vault/client/render/portal/VaultPortalExtent.class"));
         }

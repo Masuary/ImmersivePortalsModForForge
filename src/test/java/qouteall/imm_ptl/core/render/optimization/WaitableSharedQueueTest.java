@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WaitableSharedQueueTest {
@@ -39,6 +40,8 @@ class WaitableSharedQueueTest {
         pool.waitForElement(wakeUps::incrementAndGet);
         pool.addAll(List.of("b", "c"));
         assertEquals(2, wakeUps.get());
+        pool.addAll(List.of());
+        assertEquals(2, wakeUps.get());
     }
 
     @Test
@@ -64,7 +67,8 @@ class WaitableSharedQueueTest {
         for (int i = 0; i < waiterCount; i++) {
             pool.waitForElement(woken::countDown);
         }
-        producer.join();
+        producer.join(5000);
+        assertFalse(producer.isAlive());
         pool.add(-1);
         assertTrue(woken.await(5, TimeUnit.SECONDS));
     }

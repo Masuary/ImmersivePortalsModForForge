@@ -35,6 +35,10 @@ class PlainFrameRulesTest {
             PlainFrameRules.parseToggleItem(" stick "));
         assertEquals(new ToggleItem(ToggleItemKind.NONE, null), PlainFrameRules.parseToggleItem(""));
         assertEquals(new ToggleItem(ToggleItemKind.NONE, null), PlainFrameRules.parseToggleItem("   "));
+        assertTrue(PlainFrameRules.isWellFormedToggleItem("#forge:dusts/glowstone"));
+        PlainFrameRules.configure("#forge:dusts/glowstone");
+        assertEquals(new ToggleItem(ToggleItemKind.TAG, new ResourceLocation("forge", "dusts/glowstone")),
+            PlainFrameRules.getToggleItem());
     }
 
     @Test
@@ -67,6 +71,7 @@ class PlainFrameRulesTest {
         assertTrue(PlainFrameRules.isToggleCoolingDown(PlainFrameRules.TOGGLE_COOLDOWN_TICKS - 1));
         assertFalse(PlainFrameRules.isToggleCoolingDown(PlainFrameRules.TOGGLE_COOLDOWN_TICKS));
         assertFalse(PlainFrameRules.isToggleCoolingDown(Long.MAX_VALUE));
+        assertFalse(PlainFrameRules.isToggleCoolingDown(-1));
     }
 
     @Test

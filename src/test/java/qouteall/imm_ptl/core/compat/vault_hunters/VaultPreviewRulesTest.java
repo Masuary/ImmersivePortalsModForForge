@@ -1,17 +1,25 @@
 package qouteall.imm_ptl.core.compat.vault_hunters;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import qouteall.imm_ptl.core.compat.vault_hunters.VaultPreviewRules.Mode;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VaultPreviewRulesTest {
 
+    @AfterEach
+    void restoreDefaults() {
+        VaultPreviewRules.configure(Mode.untilBroken, 5);
+    }
+
     @Test
     void aLitWallFramePreviewsItsVaultUnlessTurnedOff() {
         assertTrue(VaultPreviewRules.shouldPreview(Mode.untilBroken, false, false, false, false, "cake"));
+        assertTrue(VaultPreviewRules.shouldPreview(Mode.untilRestart, false, false, false, false, "cake"));
         assertTrue(VaultPreviewRules.shouldPreview(Mode.timeout, false, false, false, false, "cake"));
         assertFalse(VaultPreviewRules.shouldPreview(Mode.off, false, false, false, false, "cake"));
     }
@@ -71,5 +79,15 @@ class VaultPreviewRulesTest {
     @Test
     void aTimeoutBelowOneMinuteIsRefused() {
         assertThrows(IllegalArgumentException.class, () -> VaultPreviewRules.configure(Mode.timeout, 0));
+    }
+
+    @Test
+    void configureUpdatesModeAndTimeoutAtomically() {
+        VaultPreviewRules.configure(Mode.timeout, 2);
+        assertEquals(Mode.timeout, VaultPreviewRules.getMode());
+        long created = 500;
+        long twoMinutesLater = created + 2L * VaultPreviewRules.TICKS_PER_MINUTE;
+        assertFalse(VaultPreviewRules.isExpiredNow(created, twoMinutesLater - 1));
+        assertTrue(VaultPreviewRules.isExpiredNow(created, twoMinutesLater));
     }
 }

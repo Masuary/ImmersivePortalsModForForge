@@ -1,7 +1,6 @@
 package qouteall.imm_ptl.core.compat.vault_hunters;
 
 import iskallia.vault.block.VaultPortalBlock;
-import iskallia.vault.block.entity.VaultPortalTileEntity;
 import iskallia.vault.core.Version;
 import iskallia.vault.core.vault.Vault;
 import iskallia.vault.core.vault.VaultFactory;
@@ -22,12 +21,12 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.server.ServerLifecycleHooks;
 import org.apache.logging.log4j.LogManager;
@@ -42,25 +41,32 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Lit hub frames show their vault before anyone enters (owner 2026-11-06): lighting creates the vault through Vault
- * Hunters' own factory with the lighter as its creator, as the first touch would, and links the frame at once. Vault
- * Hunters deletes a vault without listeners on its next tick, so such a preview is kept until its first runner
- * arrives ({@link #isWaitingForRunners}); {@link VaultPreviewRules} decides when an unentered one is dropped, and a
- * broken frame drops it too. A dropped preview's vault ends like an empty Vault Hunters vault and its frame is reset to
+ * Lit hub frames show their vault before anyone enters: lighting creates the vault through Vault Hunters' own factory
+ * with the lighter as its creator, as the first touch would, and links the frame at once. Vault Hunters deletes a
+ * vault without listeners on its next tick, so such a preview is kept until its first runner arrives
+ * ({@link #isWaitingForRunners}); {@link VaultPreviewRules} decides when an unentered one is dropped, and a broken
+ * frame drops it too. A dropped preview's vault ends like an empty Vault Hunters vault and its frame is reset to
  * "lit, no vault", so the next touch creates a fresh one. Previews are saved with the overworld and survive restarts.
  */
 public final class VaultPreviews {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final String DATA_NAME = "imm_ptl_vault_previews";
+    private static final String NBT_PREVIEWS = "previews";
+    private static final String NBT_DROPPED_FRAMES = "droppedFrames";
+    private static final String NBT_VAULT = "vault";
+    private static final String NBT_HUB = "hub";
+    private static final String NBT_FRAME = "frame";
+    private static final String NBT_CREATED_AT = "createdAt";
     private static final int CHECK_INTERVAL_TICKS = 20;
     private static final ResourceLocation ANY_VAULT_LEVEL =
         new ResourceLocation(VaultRules.VAULT_HUNTERS_MOD_ID, "vault");
+    private static final Object STORAGE_LOCK = new Object();
 
     private record Preview(UUID vaultId, ResourceKey<Level> hubDimension, BlockPos frameBlock, long createdAt) {
     }
 
     @Nullable
-    private static Storage storage;
+    private static volatile Storage storage;
     private static boolean startupChecked;
 
     private VaultPreviews() {
@@ -68,29 +74,31 @@ public final class VaultPreviews {
 
     static void init() {
         MinecraftForge.EVENT_BUS.addListener(VaultPreviews::onServerTick);
-        MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
-            storage = null;
-            startupChecked = false;
+        MinecraftForge.EVENT_BUS.addListener((ServerStartedEvent event) -> {
+            synchronized (STORAGE_LOCK) {
+                storage = loadStorage(event.getServer());
+            }
         });
-    }
-
-    // the objective id Vault Hunters itself writes into the crystal ("cake", "boss", Wold's Vaults' "corrupted" ...)
-    static String getObjectiveType(CrystalData crystal) {
-        return crystal.writeNbt().map(nbt -> nbt.getCompound("Objective").getString("type")).orElse("");
+        MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
+            synchronized (STORAGE_LOCK) {
+                storage = null;
+                startupChecked = false;
+            }
+        });
     }
 
     public static void onFrameLit(ServerLevel hub, BlockPos portalBlock, ServerPlayer lighter) {
         BlockState state = hub.getBlockState(portalBlock);
-        CrystalData crystal = getCrystal(hub, portalBlock);
+        CrystalData crystal = VaultFrameBlocks.getCrystal(hub, portalBlock);
         if (!(state.getBlock() instanceof VaultPortalBlock frame) || crystal == null || crystal.getProperties().getVaultId() != null
             || lighter instanceof FakePlayer || ServerVaults.get(hub).isPresent()) {
             return;
         }
         boolean isVaultTurnedOff = PortalDimensionFilter.isDisabled(hub.dimension().location())
             || PortalDimensionFilter.isDisabled(ANY_VAULT_LEVEL);
-        if (!VaultPreviewRules.shouldPreview(VaultPreviewRules.getMode(), VaultPortalLinks.isFloorFrame(state),
+        if (!VaultPreviewRules.shouldPreview(VaultPreviewRules.getMode(), VaultFrameBlocks.isFloorFrame(state),
             PlainFrames.isPlain(hub, portalBlock), crystal.getProperties().getChallengeUuid() != null, isVaultTurnedOff,
-            getObjectiveType(crystal))) {
+            VaultFrameBlocks.getObjectiveType(crystal))) {
             return;
         }
         Vault vault = ServerVaults.add(VaultFactory.create(Version.latest(), crystal.copy(), lighter));
@@ -114,7 +122,8 @@ public final class VaultPreviews {
      * Whether Vault Hunters' objectives skip this tick of the vault. Vault Hunters never ticks the objectives of a vault
      * without runners, and an objective that waits until every runner has completed counts an empty vault as completed:
      * the crake pedestal then ticks its victory child, which pauses and hides the clock, and a hidden clock never
-     * starts. A vault previewed before this check kept such a hidden clock; it is shown again for its first runner.
+     * starts. Legacy previews that kept such a hidden clock have it shown again for their first runner, except for
+     * infinite-clock and Personal vaults.
      */
     public static boolean holdObjectivesBeforeTick(Vault vault) {
         if (!isPreview(vault)) {
@@ -137,7 +146,7 @@ public final class VaultPreviews {
 
     private static boolean isPreview(Vault vault) {
         // loads the saved previews on the first call: Vault Hunters ticks restored vaults from the first server tick
-        return getStorage(ServerLifecycleHooks.getCurrentServer()).previews.containsKey(vault.get(Vault.ID));
+        return getStorage(ServerLifecycleHooks.getCurrentServer()).containsPreview(vault.get(Vault.ID));
     }
 
     /**
@@ -146,12 +155,11 @@ public final class VaultPreviews {
      */
     public static void resetDroppedFrameBeforeTouch(ServerLevel hub, BlockPos portalBlock) {
         Storage previews = getStorage(hub.getServer());
-        if (previews.droppedFrames.isEmpty()) {
+        if (previews.hasNoDroppedFrames()) {
             return;
         }
-        CrystalData crystal = getCrystal(hub, portalBlock);
-        UUID vaultId = crystal == null ? null : crystal.getProperties().getVaultId();
-        Preview dropped = vaultId == null ? null : previews.droppedFrames.get(vaultId);
+        UUID vaultId = VaultFrameBlocks.getVaultId(hub, portalBlock);
+        Preview dropped = vaultId == null ? null : previews.getDropped(vaultId);
         if (dropped != null && hub.getBlockState(portalBlock).getBlock() instanceof VaultPortalBlock frame) {
             setFrameVaultId(hub, portalBlock, frame, null);
             previews.removeDropped(vaultId);
@@ -167,13 +175,13 @@ public final class VaultPreviews {
         if (!startupChecked) {
             startupChecked = true;
             if (VaultPreviewRules.isDroppedAtStartup(VaultPreviewRules.getMode())) {
-                List.copyOf(previews.previews.values()).forEach(preview -> drop(server, preview, "the server restarted"));
+                previews.copyPreviews().forEach(preview -> drop(server, preview, "the server restarted"));
             }
         }
-        for (Preview preview : List.copyOf(previews.previews.values())) {
+        for (Preview preview : previews.copyPreviews()) {
             checkPreview(server, preview);
         }
-        for (Preview dropped : List.copyOf(previews.droppedFrames.values())) {
+        for (Preview dropped : previews.copyDroppedFrames()) {
             ServerLevel hub = server.getLevel(dropped.hubDimension());
             if (hub == null) {
                 previews.removeDropped(dropped.vaultId());
@@ -199,7 +207,7 @@ public final class VaultPreviews {
         if (hub == null) {
             drop(server, preview, "its hub dimension is gone");
         }
-        else if (hub.isLoaded(preview.frameBlock()) && !isFrameOf(hub, preview.frameBlock(), preview.vaultId())) {
+        else if (hub.isLoaded(preview.frameBlock()) && !VaultFrameBlocks.isFrameOf(hub, preview.frameBlock(), preview.vaultId())) {
             drop(server, preview, "its frame was broken");
         }
         else if (VaultPreviewRules.isExpiredNow(preview.createdAt(), hub.getGameTime())) {
@@ -229,7 +237,7 @@ public final class VaultPreviews {
     }
 
     private static void resetDroppedFrame(ServerLevel hub, Preview dropped) {
-        if (isFrameOf(hub, dropped.frameBlock(), dropped.vaultId())
+        if (VaultFrameBlocks.isFrameOf(hub, dropped.frameBlock(), dropped.vaultId())
             && hub.getBlockState(dropped.frameBlock()).getBlock() instanceof VaultPortalBlock frame) {
             setFrameVaultId(hub, dropped.frameBlock(), frame, null);
         }
@@ -243,22 +251,21 @@ public final class VaultPreviews {
         }), new HashSet<>());
     }
 
-    private static boolean isFrameOf(ServerLevel hub, BlockPos portalBlock, UUID vaultId) {
-        CrystalData crystal = getCrystal(hub, portalBlock);
-        return crystal != null && vaultId.equals(crystal.getProperties().getVaultId());
-    }
-
-    @Nullable
-    private static CrystalData getCrystal(Level level, BlockPos portalBlock) {
-        BlockEntity blockEntity = level.getBlockEntity(portalBlock);
-        return blockEntity instanceof VaultPortalTileEntity tile ? tile.getData().orElse(null) : null;
-    }
-
     private static Storage getStorage(MinecraftServer server) {
-        if (storage == null) {
-            storage = server.overworld().getDataStorage().computeIfAbsent(Storage::load, Storage::new, DATA_NAME);
+        Storage loaded = storage;
+        if (loaded != null) {
+            return loaded;
         }
-        return storage;
+        synchronized (STORAGE_LOCK) {
+            if (storage == null) {
+                storage = loadStorage(server);
+            }
+            return storage;
+        }
+    }
+
+    private static Storage loadStorage(MinecraftServer server) {
+        return server.overworld().getDataStorage().computeIfAbsent(Storage::load, Storage::new, DATA_NAME);
     }
 
     private static final class Storage extends SavedData {
@@ -266,23 +273,44 @@ public final class VaultPreviews {
         // dropped previews whose frame chunk was unloaded, so the frame still names the deleted vault
         private final Map<UUID, Preview> droppedFrames = new LinkedHashMap<>();
 
-        private void add(Preview preview) {
+        private synchronized boolean containsPreview(UUID vaultId) {
+            return previews.containsKey(vaultId);
+        }
+
+        private synchronized List<Preview> copyPreviews() {
+            return List.copyOf(previews.values());
+        }
+
+        private synchronized boolean hasNoDroppedFrames() {
+            return droppedFrames.isEmpty();
+        }
+
+        @Nullable
+        private synchronized Preview getDropped(UUID vaultId) {
+            return droppedFrames.get(vaultId);
+        }
+
+        private synchronized List<Preview> copyDroppedFrames() {
+            return List.copyOf(droppedFrames.values());
+        }
+
+        private synchronized void add(Preview preview) {
             previews.put(preview.vaultId(), preview);
             setDirty();
         }
 
-        private void remove(UUID vaultId) {
+        private synchronized void remove(UUID vaultId) {
             if (previews.remove(vaultId) != null) {
                 setDirty();
             }
         }
 
-        private void addDropped(Preview preview) {
+        private synchronized void addDropped(Preview preview) {
             droppedFrames.put(preview.vaultId(), preview);
             setDirty();
         }
 
-        private void removeDropped(UUID vaultId) {
+        private synchronized void removeDropped(UUID vaultId) {
             if (droppedFrames.remove(vaultId) != null) {
                 setDirty();
             }
@@ -290,15 +318,15 @@ public final class VaultPreviews {
 
         private static Storage load(CompoundTag tag) {
             Storage loaded = new Storage();
-            readList(tag.getList("previews", Tag.TAG_COMPOUND), loaded.previews);
-            readList(tag.getList("droppedFrames", Tag.TAG_COMPOUND), loaded.droppedFrames);
+            readList(tag.getList(NBT_PREVIEWS, Tag.TAG_COMPOUND), loaded.previews);
+            readList(tag.getList(NBT_DROPPED_FRAMES, Tag.TAG_COMPOUND), loaded.droppedFrames);
             return loaded;
         }
 
         @Override
-        public CompoundTag save(CompoundTag tag) {
-            tag.put("previews", writeList(previews));
-            tag.put("droppedFrames", writeList(droppedFrames));
+        public synchronized CompoundTag save(CompoundTag tag) {
+            tag.put(NBT_PREVIEWS, writeList(previews));
+            tag.put(NBT_DROPPED_FRAMES, writeList(droppedFrames));
             return tag;
         }
 
@@ -306,10 +334,10 @@ public final class VaultPreviews {
             for (int index = 0; index < list.size(); index++) {
                 CompoundTag entry = list.getCompound(index);
                 Preview preview = new Preview(
-                    entry.getUUID("vault"),
-                    ResourceKey.create(Registry.DIMENSION_REGISTRY, new ResourceLocation(entry.getString("hub"))),
-                    NbtUtils.readBlockPos(entry.getCompound("frame")),
-                    entry.getLong("createdAt")
+                    entry.getUUID(NBT_VAULT),
+                    ResourceKey.create(Registry.DIMENSION_REGISTRY, new ResourceLocation(entry.getString(NBT_HUB))),
+                    NbtUtils.readBlockPos(entry.getCompound(NBT_FRAME)),
+                    entry.getLong(NBT_CREATED_AT)
                 );
                 into.put(preview.vaultId(), preview);
             }
@@ -319,10 +347,10 @@ public final class VaultPreviews {
             ListTag list = new ListTag();
             for (Preview preview : previews.values()) {
                 CompoundTag entry = new CompoundTag();
-                entry.putUUID("vault", preview.vaultId());
-                entry.putString("hub", preview.hubDimension().location().toString());
-                entry.put("frame", NbtUtils.writeBlockPos(preview.frameBlock()));
-                entry.putLong("createdAt", preview.createdAt());
+                entry.putUUID(NBT_VAULT, preview.vaultId());
+                entry.putString(NBT_HUB, preview.hubDimension().location().toString());
+                entry.put(NBT_FRAME, NbtUtils.writeBlockPos(preview.frameBlock()));
+                entry.putLong(NBT_CREATED_AT, preview.createdAt());
                 list.add(entry);
             }
             return list;

@@ -12,7 +12,7 @@ import qouteall.q_misc_util.Helper;
 
 @Mixin(value = SpiritEntity.class, remap = false)
 public class MixinVaultSpiritEntity {
-    
+
     // the spirit is built from the dead player's listener entry, which a non-listener does not have
     @Inject(method = "onPlayerDeath", at = @At("HEAD"), cancellable = true)
     private static void ip_skipNonListeners(LivingDeathEvent event, CallbackInfo ci) {
