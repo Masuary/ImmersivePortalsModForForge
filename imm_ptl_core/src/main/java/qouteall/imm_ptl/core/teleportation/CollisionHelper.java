@@ -15,6 +15,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
@@ -23,6 +24,7 @@ import qouteall.imm_ptl.core.ClientWorldLoader;
 import qouteall.imm_ptl.core.IPGlobal;
 import qouteall.imm_ptl.core.LevelThreads;
 import qouteall.imm_ptl.core.McHelper;
+import qouteall.imm_ptl.core.compat.vault_hunters.VaultPortal;
 import qouteall.imm_ptl.core.ducks.IEEntity;
 import qouteall.imm_ptl.core.mixin.common.collision.IEEntity_Collision;
 import qouteall.imm_ptl.core.portal.Portal;
@@ -34,6 +36,7 @@ import qouteall.q_misc_util.MiscHelper;
 import qouteall.q_misc_util.my_util.LimitedLogger;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -131,6 +134,17 @@ public class CollisionHelper {
             entity, thisSideMove, collidingPortal,
             originalBoundingBox
         );
+
+        if (collidingPortal instanceof VaultPortal vaultPortal) {
+            List<AABB> blockedMargins = vaultPortal.getBlockedMarginBoxes();
+            if (!blockedMargins.isEmpty()) {
+                List<VoxelShape> marginShapes = new ArrayList<>(blockedMargins.size());
+                for (AABB box : blockedMargins) {
+                    marginShapes.add(Shapes.create(box));
+                }
+                otherSideMove = IEEntity_Collision.ip_CollideWithShapes(otherSideMove, originalBoundingBox, marginShapes);
+            }
+        }
         
         entity.level.getProfiler().pop();
         

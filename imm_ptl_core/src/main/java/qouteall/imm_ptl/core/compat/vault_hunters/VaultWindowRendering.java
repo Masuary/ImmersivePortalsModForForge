@@ -7,6 +7,7 @@ import com.mojang.math.Matrix4f;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -17,6 +18,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -30,20 +33,21 @@ import qouteall.imm_ptl.core.render.PortalRenderer;
 import qouteall.imm_ptl.core.render.context_management.PortalRendering;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
-import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * A vault window ends just beyond the face of the wall or frame its far opening sits in, so the blocks standing in
- * front of that wall or frame (an arch around a hub frame, the start room's walls and ceiling) touch its far plane.
- * Minecraft's chunk meshes leave out a block face when its neighbour hides it, and the faces of these blocks towards
- * the window touch that wall or frame, so through the window they would look hollow. This draws those left-out faces
- * over the window: the block model's own quads for that side (full cubes, slabs, stairs alike), carried through the
- * portal, clipped to the window and lit with the far side's light. It also keeps the selection outline off the Vault
- * Hunters portal blocks behind windows.
+ * A vault window ends recessed inside the wall or frame block its far opening sits in, so the solid blocks around a
+ * mismatched opening (and any blocks built in front of the far frame) stand at or beyond its far plane. Minecraft's
+ * chunk meshes leave out a block face when its neighbour hides it, and slicing inside solid wall/frame blocks leaves
+ * their interior faces missing, so those blocks would look hollow through the window. This draws those cut faces over
+ * the window: the block model's own quads for that side (full cubes, slabs, stairs alike), carried through the portal,
+ * clipped to the window and lit with the far room's light. It also keeps the selection outline off the Vault Hunters
+ * portal blocks behind windows.
  */
 @OnlyIn(Dist.CLIENT)
 public final class VaultWindowRendering {
@@ -125,16 +129,32 @@ public final class VaultWindowRendering {
         Matrix4f pose = poseStack.last().pose();
         Matrix3f normalMatrix = poseStack.last().normal();
         Minecraft minecraft = Minecraft.getInstance();
-        for (BlockPos farPos : getBlocksAtFarPlane(portal, farContentDirection)) {
+        boolean isOversizedEntry = portal.getRole() == VaultRules.VaultPortalRole.ENTRY
+            && (portal.getPassableWidth() < portal.width || portal.getPassableHeight() < portal.height);
+        int fallbackLight = getOpeningLight(farSide, portal, farContentDirection);
+        BlockState fallbackMarginState = isOversizedEntry
+            ? findStartRoomFrameBlock(farSide, portal, farContentDirection, faceTowardsViewer)
+            : null;
+        for (FarCell cell : getBlocksAtFarPlane(portal, farContentDirection, isOversizedEntry)) {
+            BlockPos farPos = cell.pos();
             BlockState state = farSide.getBlockState(farPos);
-            if (state.isAir()) {
-                continue;
+            List<BakedQuad> quads;
+            int light;
+            if (cell.inMargin()) {
+                quads = getFullBlockQuads(minecraft, farSide, farPos, state, faceTowardsViewer);
+                if (quads.isEmpty() && fallbackMarginState != null) {
+                    state = fallbackMarginState;
+                    quads = getModelQuads(minecraft, state, farPos, faceTowardsViewer);
+                }
+                light = maxLight(getLight(farSide, farPos, faceTowardsViewer, fallbackLight), fallbackLight);
             }
-            BakedModel model = minecraft.getBlockRenderer().getBlockModel(state);
-            // the same texture variant as the chunk mesh, as vanilla's block renderer seeds it
-            MODEL_RANDOM.setSeed(state.getSeed(farPos));
-            List<BakedQuad> quads = model.getQuads(state, faceTowardsViewer, MODEL_RANDOM, EmptyModelData.INSTANCE);
-            int light = getLight(farSide, farPos, faceTowardsViewer);
+            else {
+                if (state.isAir() || state.getRenderShape() != RenderShape.MODEL) {
+                    continue;
+                }
+                quads = getModelQuads(minecraft, state, farPos, faceTowardsViewer);
+                light = getLight(farSide, farPos, faceTowardsViewer, fallbackLight);
+            }
             for (BakedQuad quad : quads) {
                 drawQuad(consumer, pose, normalMatrix, portal, normal, quad, state, farSide, farPos, light);
             }
@@ -142,24 +162,99 @@ public final class VaultWindowRendering {
         poseStack.popPose();
     }
 
+    private static List<BakedQuad> getFullBlockQuads(
+        Minecraft minecraft, Level level, BlockPos pos, BlockState state, Direction face
+    ) {
+        if (state.isAir() || state.getRenderShape() != RenderShape.MODEL || !state.isCollisionShapeFullBlock(level, pos)) {
+            return Collections.emptyList();
+        }
+        return getModelQuads(minecraft, state, pos, face);
+    }
+
+    private static List<BakedQuad> getModelQuads(
+        Minecraft minecraft, BlockState state, BlockPos pos, Direction face
+    ) {
+        BakedModel model = minecraft.getBlockRenderer().getBlockModel(state);
+        // the same texture variant as the chunk mesh, as vanilla's block renderer seeds it
+        MODEL_RANDOM.setSeed(state.getSeed(pos));
+        return model.getQuads(state, face, MODEL_RANDOM, EmptyModelData.INSTANCE);
+    }
+
+    private static BlockState findStartRoomFrameBlock(
+        ClientLevel farSide, VaultPortal portal, Vec3 farContentDirection, Direction faceTowardsViewer
+    ) {
+        Minecraft minecraft = Minecraft.getInstance();
+        double halfPassW = portal.getPassableWidth() / 2.0;
+        double bottom = -portal.height / 2.0;
+        double passH = portal.getPassableHeight();
+        Vec3 sampleOffset = farContentDirection.scale(0.01);
+        double[][] localCandidates = {
+            {-halfPassW - 0.5, bottom + 0.5},
+            {halfPassW + 0.5, bottom + 0.5},
+            {-halfPassW - 0.5, bottom + 1.5},
+            {halfPassW + 0.5, bottom + 1.5},
+            {0.0, bottom + passH + 0.5}
+        };
+        for (double[] candidate : localCandidates) {
+            BlockPos pos = new BlockPos(portal.transformPoint(localToWorld(portal, candidate[0], candidate[1])).add(sampleOffset));
+            BlockState state = farSide.getBlockState(pos);
+            if (!getFullBlockQuads(minecraft, farSide, pos, state, faceTowardsViewer).isEmpty()) {
+                return state;
+            }
+        }
+        Vec3 viewerBack = portal.axisW.cross(portal.axisH).scale(-0.25);
+        double[][] hubCandidates = {
+            {-portal.width / 2.0 - 0.5, bottom + 0.5},
+            {portal.width / 2.0 + 0.5, bottom + 0.5}
+        };
+        Direction viewerFace = Direction.getNearest(
+            portal.axisW.cross(portal.axisH).x,
+            portal.axisW.cross(portal.axisH).y,
+            portal.axisW.cross(portal.axisH).z
+        );
+        for (double[] candidate : hubCandidates) {
+            BlockPos pos = new BlockPos(localToWorld(portal, candidate[0], candidate[1]).add(viewerBack));
+            BlockState state = portal.level.getBlockState(pos);
+            if (!getFullBlockQuads(minecraft, portal.level, pos, state, viewerFace).isEmpty()) {
+                return state;
+            }
+        }
+        return Blocks.DEEPSLATE_BRICKS.defaultBlockState();
+    }
+
     // the far side blocks just beyond the far plane that the window lies over, found along their block grid
-    private static Set<BlockPos> getBlocksAtFarPlane(VaultPortal portal, Vec3 farContentDirection) {
+    private static List<FarCell> getBlocksAtFarPlane(
+        VaultPortal portal, Vec3 farContentDirection, boolean isOversizedEntry
+    ) {
         Vec3 farOrigin = portal.transformPoint(portal.getOriginPos());
         Vec3 farAxisW = portal.transformLocalVec(portal.axisW);
         Vec3 farAxisH = portal.transformLocalVec(portal.axisH);
         double[] uCuts = getGridCuts(farOrigin, farAxisW, -portal.width / 2, portal.width / 2);
         double[] vCuts = getGridCuts(farOrigin, farAxisH, -portal.height / 2, portal.height / 2);
-        Set<BlockPos> blocks = new LinkedHashSet<>();
+        Map<BlockPos, Boolean> blocks = new LinkedHashMap<>();
         for (int i = 0; i + 1 < uCuts.length; i++) {
             for (int j = 0; j + 1 < vCuts.length; j++) {
                 if (uCuts[i + 1] - uCuts[i] < MINIMUM_CELL_SIZE || vCuts[j + 1] - vCuts[j] < MINIMUM_CELL_SIZE) {
                     continue;
                 }
-                Vec3 cellCentre = localToWorld(portal, (uCuts[i] + uCuts[i + 1]) / 2, (vCuts[j] + vCuts[j + 1]) / 2);
-                blocks.add(new BlockPos(portal.transformPoint(cellCentre).add(farContentDirection.scale(0.5))));
+                double uMid = (uCuts[i] + uCuts[i + 1]) / 2;
+                double vMid = (vCuts[j] + vCuts[j + 1]) / 2;
+                Vec3 cellCentre = localToWorld(portal, uMid, vMid);
+                BlockPos pos = new BlockPos(portal.transformPoint(cellCentre).add(farContentDirection.scale(0.01)));
+                boolean inMargin = isOversizedEntry && !VaultPortalGeometry.isCellInPassableOpening(
+                    portal.height, portal.getPassableWidth(), portal.getPassableHeight(), uMid, vMid
+                );
+                blocks.merge(pos, inMargin, (existing, current) -> existing && current);
             }
         }
-        return blocks;
+        List<FarCell> cells = new ArrayList<>(blocks.size());
+        for (Map.Entry<BlockPos, Boolean> entry : blocks.entrySet()) {
+            cells.add(new FarCell(entry.getKey(), entry.getValue()));
+        }
+        return cells;
+    }
+
+    private record FarCell(BlockPos pos, boolean inMargin) {
     }
 
     // local coordinates between from and to where the far side coordinate along the axis crosses a whole block boundary
@@ -268,20 +363,57 @@ public final class VaultWindowRendering {
         return result;
     }
 
-    // the light the face gets on the far side: from the open side in front of it, else from the brightest open neighbour
-    private static int getLight(ClientLevel farSide, BlockPos pos, Direction face) {
-        BlockPos front = pos.relative(face);
-        if (!farSide.getBlockState(front).isSolidRender(farSide, front)) {
-            return LevelRenderer.getLightColor(farSide, front);
-        }
+    // the light a cut face gets from the far room, never falling back to pitch-black 0 on surrounded wall blocks
+    private static int getLight(ClientLevel farSide, BlockPos pos, Direction faceTowardsViewer, int fallbackLight) {
+        Direction roomDirection = faceTowardsViewer.getOpposite();
         int brightest = 0;
+        BlockPos roomNeighbour = pos.relative(roomDirection);
+        if (!farSide.getBlockState(roomNeighbour).isSolidRender(farSide, roomNeighbour)) {
+            brightest = maxLight(brightest, LevelRenderer.getLightColor(farSide, roomNeighbour));
+        }
         for (Direction side : LIGHT_SOURCE_SIDES) {
             BlockPos neighbour = pos.relative(side);
             if (!farSide.getBlockState(neighbour).isSolidRender(farSide, neighbour)) {
-                brightest = Math.max(brightest, LevelRenderer.getLightColor(farSide, neighbour));
+                brightest = maxLight(brightest, LevelRenderer.getLightColor(farSide, neighbour));
             }
         }
-        return brightest;
+        if (brightest == 0) {
+            BlockPos deeper = pos.relative(roomDirection, 2);
+            if (!farSide.getBlockState(deeper).isSolidRender(farSide, deeper)) {
+                brightest = maxLight(brightest, LevelRenderer.getLightColor(farSide, deeper));
+            }
+            for (Direction side : LIGHT_SOURCE_SIDES) {
+                if (side.getAxis() != roomDirection.getAxis()) {
+                    BlockPos lateral = deeper.relative(side);
+                    if (!farSide.getBlockState(lateral).isSolidRender(farSide, lateral)) {
+                        brightest = maxLight(brightest, LevelRenderer.getLightColor(farSide, lateral));
+                    }
+                }
+            }
+        }
+        return brightest == 0 ? fallbackLight : brightest;
+    }
+
+    private static int getOpeningLight(ClientLevel farSide, VaultPortal portal, Vec3 farContentDirection) {
+        Vec3 bottomCenter = portal.getDestPos().subtract(0, portal.height / 2.0 - 0.5, 0);
+        BlockPos openingFloor = new BlockPos(bottomCenter.add(farContentDirection.scale(0.5)));
+        Direction intoRoom = Direction.getNearest(farContentDirection.x, farContentDirection.y, farContentDirection.z);
+        int light = maxLight(
+            LevelRenderer.getLightColor(farSide, openingFloor),
+            LevelRenderer.getLightColor(farSide, openingFloor.above())
+        );
+        light = maxLight(light, LevelRenderer.getLightColor(farSide, openingFloor.relative(intoRoom)));
+        if (light == 0) {
+            light = LevelRenderer.getLightColor(farSide, new BlockPos(bottomCenter));
+        }
+        return light;
+    }
+
+    private static int maxLight(int first, int second) {
+        return LightTexture.pack(
+            Math.max(LightTexture.block(first), LightTexture.block(second)),
+            Math.max(LightTexture.sky(first), LightTexture.sky(second))
+        );
     }
 
     private static Vec3 localToWorld(VaultPortal portal, double u, double v) {

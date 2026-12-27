@@ -7,23 +7,27 @@ import net.minecraft.world.phys.Vec3;
 import qouteall.q_misc_util.my_util.DQuaternion;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Places a see-through portal over a Vault Hunters portal opening (a hub frame or a vault's start-room portal) that
  * leads to the other opening: the whole opening, mapped one to one onto the other side, centred and bottom-aligned so
- * the floors line up, and ending just beyond the face of the wall or frame the other opening sits in. What stands there
- * (the start room, an arch around a hub frame) shows at its real place, and Immersive Portals' cross-portal collision
- * keeps players from walking through its blocks; only open space can be crossed. Chunk meshes leave out faces between
- * two solid blocks, so the faces of the blocks right at the far plane are drawn by {@link VaultWindowRendering}. Pure
- * geometry without Vault Hunters classes, so it is unit tested.
+ * the floors line up, and recessed inside the far wall or frame block past the portal slab. What stands beyond it
+ * (the start room, an arch around a hub frame) shows at its real place, oversized hub frames show the solid start-room
+ * wall around the doorway, smaller hub frames show their own frame bars from inside the vault, and Immersive Portals'
+ * cross-portal collision keeps players from walking through those blocks; only open space can be crossed. Chunk meshes
+ * leave out faces between two solid blocks, so the cut faces of the blocks at the far plane are drawn by
+ * {@link VaultWindowRendering}. Pure geometry without Vault Hunters classes, so it is unit tested.
  */
 public final class VaultPortalGeometry {
     // Vault Hunters' portal block is a nether-portal slab (6/16 to 10/16 across); the portal plane sits just in front
     // of it on the viewer's side, so the swirl texture stays behind the portal surface
     public static final double SURFACE_OFFSET = 0.13;
-    // a window ends just beyond the face of the wall or frame the other opening sits in: that wall or frame stays behind
-    // it, and whatever stands in front of it shows at its real place
-    public static final double FAR_FACE_OFFSET = 0.5 + 0.001;
+    // a window ends inside the far wall or frame block, safely past SURFACE_OFFSET and the nether-portal slab (0.125),
+    // so mismatched frame sizes show the real solid blocks around the opening and front clipping never exposes a seam
+    public static final double FAR_FACE_OFFSET = 0.15;
     private static final Vec3 UP = new Vec3(0, 1, 0);
 
     /**
@@ -56,7 +60,8 @@ public final class VaultPortalGeometry {
 
     public record Placement(
         Vec3 origin, Vec3 axisW, Vec3 axisH, double width, double height,
-        Vec3 destination, @Nullable DQuaternion rotation
+        Vec3 destination, @Nullable DQuaternion rotation,
+        double passableWidth, double passableHeight
     ) {
     }
 
@@ -70,7 +75,12 @@ public final class VaultPortalGeometry {
      * @param arrivalDirection the direction a player moves in when coming out of the start-room portal
      */
     public static Placement placeEntry(Opening frame, Direction viewerSide, Opening startRoom, Direction arrivalDirection) {
-        return place(frame, viewerSide, startRoom, arrivalDirection, frame.width(), frame.height());
+        return place(
+            frame, viewerSide, startRoom, arrivalDirection,
+            frame.width(), frame.height(),
+            Math.min(frame.width(), startRoom.width()),
+            Math.min(frame.height(), startRoom.height())
+        );
     }
 
     /**
@@ -80,11 +90,17 @@ public final class VaultPortalGeometry {
      * @param arrivalDirection the direction a player moves in when coming out of the hub frame
      */
     public static Placement placeExit(Opening startRoom, Direction viewerSide, Opening frame, Direction arrivalDirection) {
-        return place(startRoom, viewerSide, frame, arrivalDirection, startRoom.width(), startRoom.height());
+        return place(
+            startRoom, viewerSide, frame, arrivalDirection,
+            startRoom.width(), startRoom.height(),
+            Math.min(startRoom.width(), frame.width()),
+            Math.min(startRoom.height(), frame.height())
+        );
     }
 
     private static Placement place(
-        Opening from, Direction viewerSide, Opening to, Direction arrivalDirection, double width, double height
+        Opening from, Direction viewerSide, Opening to, Direction arrivalDirection,
+        double width, double height, double passableWidth, double passableHeight
     ) {
         if (viewerSide.getAxis() != from.normalAxis() || arrivalDirection.getAxis() != to.normalAxis()) {
             throw new IllegalArgumentException(
@@ -98,8 +114,56 @@ public final class VaultPortalGeometry {
         Vec3 origin = from.bottomCentre().add(normal.scale(SURFACE_OFFSET)).add(halfHeight);
         Vec3 destination = to.bottomCentre().add(arrival.scale(FAR_FACE_OFFSET)).add(halfHeight);
         return new Placement(
-            origin, UP.cross(normal), UP, width, height, destination, getYawRotation(normal.scale(-1), arrival)
+            origin, UP.cross(normal), UP, width, height, destination, getYawRotation(normal.scale(-1), arrival),
+            passableWidth, passableHeight
         );
+    }
+
+    public static boolean isPointInPassableOpening(
+        Vec3 origin, Vec3 axisW, Vec3 axisH, double height,
+        double passableWidth, double passableHeight, Vec3 point
+    ) {
+        Vec3 offset = point.subtract(origin);
+        return isCellInPassableOpening(height, passableWidth, passableHeight, offset.dot(axisW), offset.dot(axisH));
+    }
+
+    public static boolean isCellInPassableOpening(
+        double height, double passableWidth, double passableHeight, double u, double v
+    ) {
+        double bottom = -height / 2.0;
+        return Math.abs(u) <= passableWidth / 2.0 && v >= bottom && v <= bottom + passableHeight;
+    }
+
+    public static List<AABB> getBlockedMarginBoxes(
+        Vec3 origin, Vec3 axisW, Vec3 axisH, double width, double height,
+        double passableWidth, double passableHeight
+    ) {
+        if (passableWidth >= width && passableHeight >= height) {
+            return Collections.emptyList();
+        }
+        Vec3 normal = axisW.cross(axisH);
+        Vec3 back = normal.scale(-0.02);
+        List<AABB> boxes = new ArrayList<>(3);
+        double halfWidth = width / 2.0;
+        double halfHeight = height / 2.0;
+        double halfPassableWidth = passableWidth / 2.0;
+        if (passableWidth < width) {
+            boxes.add(marginBox(origin, axisW, axisH, back, -halfWidth, -halfPassableWidth, -halfHeight, halfHeight));
+            boxes.add(marginBox(origin, axisW, axisH, back, halfPassableWidth, halfWidth, -halfHeight, halfHeight));
+        }
+        if (passableHeight < height) {
+            boxes.add(marginBox(origin, axisW, axisH, back, -halfPassableWidth, halfPassableWidth, -halfHeight + passableHeight, halfHeight));
+        }
+        return boxes;
+    }
+
+    private static AABB marginBox(
+        Vec3 origin, Vec3 axisW, Vec3 axisH, Vec3 back,
+        double minU, double maxU, double minV, double maxV
+    ) {
+        Vec3 cornerA = origin.add(axisW.scale(minU)).add(axisH.scale(minV));
+        Vec3 cornerB = origin.add(axisW.scale(maxU)).add(axisH.scale(maxV)).add(back);
+        return new AABB(cornerA, cornerB);
     }
 
     /**

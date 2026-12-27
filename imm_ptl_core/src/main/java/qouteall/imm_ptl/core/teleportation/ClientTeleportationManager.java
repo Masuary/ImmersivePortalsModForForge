@@ -174,7 +174,8 @@ public class ClientTeleportationManager {
                         moveStartPoint,
                         newHeadPos
                     );
-                    if (collidingPoint != null) {
+                    if (collidingPoint != null
+                        && !(portal instanceof VaultPortal vaultPortal && !vaultPortal.isPointInPassableOpening(collidingPoint))) {
                         return Stream.of(new Tuple<>(portal, collidingPoint));
                     }
                 }

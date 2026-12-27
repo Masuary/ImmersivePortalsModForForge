@@ -12,6 +12,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.api.distmarker.OnlyIn;
 import qouteall.imm_ptl.core.compat.vault_hunters.VaultRules.VaultPortalRole;
 import qouteall.imm_ptl.core.platform_specific.IPRegistry;
 import qouteall.imm_ptl.core.portal.Portal;
@@ -19,7 +21,9 @@ import qouteall.imm_ptl.core.portal.PortalExtension;
 import qouteall.q_misc_util.Helper;
 
 import javax.annotation.Nullable;
+import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * A see-through portal laid over a Vault Hunters portal: a hub frame (ENTRY, into the vault's start room) or the
@@ -33,6 +37,8 @@ public class VaultPortal extends Portal {
     private static final String NBT_VAULT_ID = "vaultId";
     private static final String NBT_VH_BLOCK = "vaultHuntersBlock";
     private static final String NBT_THEME_VISUALS = "vaultThemeVisuals";
+    private static final String NBT_PASSABLE_WIDTH = "vaultPassableWidth";
+    private static final String NBT_PASSABLE_HEIGHT = "vaultPassableHeight";
 
     private VaultPortalRole role = VaultPortalRole.ENTRY;
     private UUID vaultId;
@@ -40,6 +46,8 @@ public class VaultPortal extends Portal {
     private BlockPos vaultHuntersBlock;
     @Nullable
     private VaultThemeVisuals themeVisuals;
+    private double passableWidth;
+    private double passableHeight;
 
     public VaultPortal(EntityType<?> entityType, Level level) {
         super(entityType, level);
@@ -63,6 +71,8 @@ public class VaultPortal extends Portal {
         portal.axisH = placement.axisH();
         portal.width = placement.width();
         portal.height = placement.height();
+        portal.passableWidth = placement.passableWidth();
+        portal.passableHeight = placement.passableHeight();
         portal.dimensionTo = destinationDimension;
         portal.setDestination(placement.destination());
         portal.setRotationTransformationD(placement.rotation());
@@ -102,6 +112,60 @@ public class VaultPortal extends Portal {
     // whether the box is at this window rather than beside it (see VaultPortalGeometry.isBoxAtWindow)
     public boolean isBoxAtWindow(AABB box, double maxPlaneDistance) {
         return VaultPortalGeometry.isBoxAtWindow(getOriginPos(), axisW, axisH, width, height, box, maxPlaneDistance);
+    }
+
+    public boolean isPointInPassableOpening(Vec3 point) {
+        return VaultPortalGeometry.isPointInPassableOpening(
+            getOriginPos(), axisW, axisH, height,
+            effectivePassableWidth(), effectivePassableHeight(), point
+        );
+    }
+
+    public List<AABB> getBlockedMarginBoxes() {
+        return VaultPortalGeometry.getBlockedMarginBoxes(
+            getOriginPos(), axisW, axisH, width, height,
+            effectivePassableWidth(), effectivePassableHeight()
+        );
+    }
+
+    public double getPassableWidth() {
+        return effectivePassableWidth();
+    }
+
+    public double getPassableHeight() {
+        return effectivePassableHeight();
+    }
+
+    @OnlyIn(Dist.CLIENT)
+    @Override
+    public void renderViewAreaMesh(Vec3 portalPosRelativeToCamera, Consumer<Vec3> vertexOutput) {
+        double passW = effectivePassableWidth();
+        double passH = effectivePassableHeight();
+        if (role == VaultPortalRole.ENTRY && specialShape == null && (passW < width || passH < height)) {
+            double halfW = passW / 2.0;
+            double minV = -height / 2.0;
+            double maxV = minV + passH;
+            Vec3 a = getPointInPlaneLocal(halfW, minV).add(portalPosRelativeToCamera);
+            Vec3 b = getPointInPlaneLocal(halfW, maxV).add(portalPosRelativeToCamera);
+            Vec3 c = getPointInPlaneLocal(-halfW, maxV).add(portalPosRelativeToCamera);
+            Vec3 d = getPointInPlaneLocal(-halfW, minV).add(portalPosRelativeToCamera);
+            vertexOutput.accept(b);
+            vertexOutput.accept(c);
+            vertexOutput.accept(d);
+            vertexOutput.accept(d);
+            vertexOutput.accept(a);
+            vertexOutput.accept(b);
+            return;
+        }
+        super.renderViewAreaMesh(portalPosRelativeToCamera, vertexOutput);
+    }
+
+    private double effectivePassableWidth() {
+        return passableWidth > 0 ? passableWidth : width;
+    }
+
+    private double effectivePassableHeight() {
+        return passableHeight > 0 ? passableHeight : height;
     }
 
     /**
@@ -153,6 +217,8 @@ public class VaultPortal extends Portal {
             themeVisuals = tag.contains(NBT_THEME_VISUALS)
                 ? VaultThemeVisuals.fromTag(tag.getCompound(NBT_THEME_VISUALS))
                 : null;
+            passableWidth = tag.contains(NBT_PASSABLE_WIDTH) ? tag.getDouble(NBT_PASSABLE_WIDTH) : width;
+            passableHeight = tag.contains(NBT_PASSABLE_HEIGHT) ? tag.getDouble(NBT_PASSABLE_HEIGHT) : height;
         }
     }
 
@@ -165,6 +231,12 @@ public class VaultPortal extends Portal {
             tag.put(NBT_VH_BLOCK, NbtUtils.writeBlockPos(vaultHuntersBlock));
             if (themeVisuals != null && !themeVisuals.isEmpty()) {
                 tag.put(NBT_THEME_VISUALS, themeVisuals.toTag());
+            }
+            if (passableWidth > 0 && passableWidth < width) {
+                tag.putDouble(NBT_PASSABLE_WIDTH, passableWidth);
+            }
+            if (passableHeight > 0 && passableHeight < height) {
+                tag.putDouble(NBT_PASSABLE_HEIGHT, passableHeight);
             }
         }
     }

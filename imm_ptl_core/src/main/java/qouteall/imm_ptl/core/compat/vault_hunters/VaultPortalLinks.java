@@ -275,6 +275,12 @@ public final class VaultPortalLinks {
         if (portal.getRole() == VaultPortalRole.EXIT && VaultRules.isExitTooSoonAfterEntry(getTicksSince(lastWindowEntryTick, player))) {
             return logCrossing(false, player, portal, "the player has only just come in");
         }
+        if (!portal.isPointInPassableOpening(crossingEyePos)) {
+            return logCrossing(false, player, portal, "outside the far portal opening");
+        }
+        if (isDestinationBlocked(player, portal, crossingEyePos)) {
+            return logCrossing(false, player, portal, "the destination side of the window is blocked");
+        }
         boolean wasListener = VaultFrameBlocks.isListener(vault, player);
         crossingPlayer.set(player);
         try {
@@ -322,6 +328,21 @@ public final class VaultPortalLinks {
         }
         state.ifPresent(EntityState.GAME_MODE, player::setGameMode);
         return true;
+    }
+
+    private static boolean isDestinationBlocked(ServerPlayer player, VaultPortal portal, Vec3 crossingEyePos) {
+        ServerLevel destination = player.server.getLevel(portal.dimensionTo);
+        if (destination == null || !LevelThreads.isOwnedByCurrentThread(destination)) {
+            return false;
+        }
+        Vec3 nudge = portal.getContentDirection().scale(0.05);
+        Vec3 destEye = portal.transformPoint(crossingEyePos).add(nudge);
+        Vec3 destFeet = portal.transformPoint(crossingEyePos.subtract(0, Math.max(0.0, player.getEyeHeight() - 0.1), 0)).add(nudge);
+        return isBlockSolid(destination, new BlockPos(destEye)) || isBlockSolid(destination, new BlockPos(destFeet));
+    }
+
+    private static boolean isBlockSolid(ServerLevel level, BlockPos pos) {
+        return level.isLoaded(pos) && !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty();
     }
 
     private static long getTicksSince(Map<UUID, Integer> ticks, ServerPlayer player) {
