@@ -7,6 +7,7 @@ the start-room portal on the way out. Every crossing still goes through Vault Hu
 ![A lit vault frame in the hub shows the start room behind it](.github/images/01-island-window.jpg)
 
 [CurseForge](https://www.curseforge.com/projects/1787636) |
+[Modrinth](https://modrinth.com/mod/immersive-portals-for-vault-hunters) |
 [Wiki](https://github.com/Masuary/ImmersivePortalsModForForge/wiki) |
 [Discord](https://discord.gg/z559pXRM8M) |
 [Report a bug](https://github.com/Masuary/ImmersivePortalsModForForge/issues) |

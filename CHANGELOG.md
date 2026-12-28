@@ -37,6 +37,9 @@ with 3.21.7, Remastered 3.0.1 and Wold's Vaults 0.34.2. Update both server and c
 - Vault portal crossings, plain-frame toggles and preview cleanup now reject dead or riding players, finished vaults,
   reassigned frames, Raid/Rebirth vaults linked after creation and cross-chunk frame toggles without permission, and
   preserve grace timers across relogs.
+- Fixed random dark 16x16 chunk spots, smooth grass color gradients and post-vault-exit shading checkerboards caused by
+  Vault Hunters' biome-color and dimension-effect hooks reading the active client world while Immersive Portals
+  temporarily switched it to a preview vault dimension during chunk meshing.
 
 ## 1.4.20-vh3r.8
 
