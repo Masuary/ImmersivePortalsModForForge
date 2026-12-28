@@ -1,10 +1,13 @@
 package qouteall.imm_ptl.core.mixin.client;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.color.block.BlockTintCache;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.renderer.DimensionSpecialEffects;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
@@ -19,6 +22,7 @@ import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import qouteall.imm_ptl.core.ClientWorldLoader;
@@ -26,6 +30,7 @@ import qouteall.imm_ptl.core.IPGlobal;
 import qouteall.imm_ptl.core.ducks.IEClientWorld;
 import qouteall.imm_ptl.core.platform_specific.O_O;
 import qouteall.imm_ptl.core.portal.Portal;
+import qouteall.imm_ptl.core.render.BiomeTintContext;
 import qouteall.q_misc_util.my_util.LimitedLogger;
 
 import java.util.List;
@@ -139,6 +144,41 @@ public abstract class MixinClientLevel implements IEClientWorld {
     }
     
     private static final LimitedLogger limitedLogger = new LimitedLogger(100);
+    
+    @Redirect(
+        method = "getBlockTint(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/ColorResolver;)I",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/color/block/BlockTintCache;getColor(Lnet/minecraft/core/BlockPos;)I"
+        )
+    )
+    private int redirectGetBlockTint(BlockTintCache cache, BlockPos pos) {
+        ClientLevel self = (ClientLevel) (Object) this;
+        BiomeTintContext.push(self);
+        try {
+            return cache.getColor(pos);
+        }
+        finally {
+            BiomeTintContext.pop(self);
+        }
+    }
+
+    @Redirect(
+        method = "getShade(Lnet/minecraft/core/Direction;Z)F",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/multiplayer/ClientLevel;effects()Lnet/minecraft/client/renderer/DimensionSpecialEffects;"
+        )
+    )
+    private DimensionSpecialEffects redirectGetShadeEffects(ClientLevel level) {
+        BiomeTintContext.push(level);
+        try {
+            return level.effects();
+        }
+        finally {
+            BiomeTintContext.pop(level);
+        }
+    }
     
     // for debug
     @Inject(method = "toString()Ljava/lang/String;", at = @At("HEAD"), cancellable = true)

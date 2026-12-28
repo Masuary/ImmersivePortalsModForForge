@@ -2,6 +2,7 @@ package qouteall.imm_ptl.core.compat.vault_hunters;
 
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import iskallia.vault.core.data.key.FieldKey;
 import iskallia.vault.core.event.ClientEvents;
 import iskallia.vault.core.event.client.AmbientLightEvent;
 import iskallia.vault.core.event.client.AmbientParticlesEvent;
@@ -10,17 +11,20 @@ import iskallia.vault.core.event.client.DimensionEffectEvent;
 import iskallia.vault.core.vault.ClientVaults;
 import iskallia.vault.core.vault.Vault;
 import iskallia.vault.core.vault.WorldManager;
+import iskallia.vault.core.vault.WorldRenderer;
 import iskallia.vault.mixin.AccessorDimensionSpecialEffects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DimensionSpecialEffects;
 import net.minecraft.client.renderer.FogRenderer;
+import net.minecraft.core.Registry;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleType;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.AmbientParticleSettings;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.material.FogType;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
@@ -36,6 +40,7 @@ import qouteall.imm_ptl.core.IPGlobal;
 import qouteall.imm_ptl.core.compat.vault_hunters.VaultRules.VaultPortalRole;
 import qouteall.imm_ptl.core.platform_specific.forge.networking.Spawn_Entity;
 import qouteall.imm_ptl.core.portal.Portal;
+import qouteall.imm_ptl.core.render.BiomeTintContext;
 
 import javax.annotation.Nullable;
 import java.lang.reflect.Method;
@@ -47,7 +52,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class VaultPreviewAtmosphere {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final Object EVENT_OWNER = new Object();
-    private static final Map<ResourceKey<Level>, VaultThemeVisuals> visualsByDimension = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, VaultThemeVisuals> visualsByDimension = new ConcurrentHashMap<>();
     private static final Map<String, Optional<ParticleOptions>> particleCache = new ConcurrentHashMap<>();
     @Nullable
     private static final Method SCALE_THEME_PARTICLE_CHANCE = findParticleDensityScaler();
@@ -57,7 +62,7 @@ public final class VaultPreviewAtmosphere {
 
     public static void init() {
         Spawn_Entity.clientPortalSpawnSignal.connect(VaultPreviewAtmosphere::onPortalSpawn);
-        ClientWorldLoader.clientDimensionDynamicRemoveSignal.connect(visualsByDimension::remove);
+        ClientWorldLoader.clientDimensionDynamicRemoveSignal.connect(dimension -> visualsByDimension.remove(dimension.location()));
         IPGlobal.clientCleanupSignal.connect(() -> {
             visualsByDimension.clear();
             particleCache.clear();
@@ -78,7 +83,7 @@ public final class VaultPreviewAtmosphere {
         if (visuals == null || vaultPortal.dimensionTo == null) {
             return;
         }
-        visualsByDimension.put(vaultPortal.dimensionTo, visuals);
+        visualsByDimension.put(vaultPortal.dimensionTo.location(), visuals);
         if (visuals.time() != null && !isActiveClientVault(vaultPortal.dimensionTo.location())) {
             ClientLevel world = ClientWorldLoader.getOptionalWorld(vaultPortal.dimensionTo);
             if (world != null) {
@@ -88,14 +93,116 @@ public final class VaultPreviewAtmosphere {
     }
 
     @Nullable
-    private static VaultThemeVisuals getPreviewVisuals(@Nullable Level level) {
-        Level target = level != null ? level : Minecraft.getInstance().level;
-        if (!(target instanceof ClientLevel clientLevel)) {
+    public static BiomeColorsEvent.Data resolveScopedBiomeColor(
+        Biome biome,
+        double posX,
+        double posZ,
+        int color,
+        BiomeColorsEvent.Type type
+    ) {
+        ResourceLocation boundDimension = BiomeTintContext.currentDimension();
+        boolean onRenderThread = Minecraft.getInstance().isSameThread();
+        if (boundDimension == null && onRenderThread) {
             return null;
         }
-        ResourceKey<Level> dimension = clientLevel.dimension();
-        VaultThemeVisuals visuals = visualsByDimension.get(dimension);
-        if (visuals == null || isActiveClientVault(dimension.location())) {
+        int resolvedColor = color;
+        if (boundDimension != null && VaultRules.isVaultHuntersDimension(boundDimension)) {
+            Integer themeColor = resolveVaultBiomeColor(boundDimension, type);
+            if (themeColor != null) {
+                resolvedColor = themeColor;
+            }
+        }
+        return new BiomeColorsEvent.Data(biome, posX, posZ, resolvedColor, type);
+    }
+
+    @Nullable
+    public static DimensionEffectEvent.Data resolveScopedWorldEffect(DimensionSpecialEffects effects) {
+        ResourceLocation boundDimension = BiomeTintContext.currentDimension();
+        boolean onRenderThread = Minecraft.getInstance().isSameThread();
+        if (boundDimension == null && onRenderThread) {
+            return null;
+        }
+        DimensionSpecialEffects resolvedEffects = effects;
+        if (boundDimension != null && VaultRules.isVaultHuntersDimension(boundDimension)) {
+            DimensionSpecialEffects themeEffects = resolveVaultWorldEffect(boundDimension);
+            if (themeEffects != null) {
+                resolvedEffects = themeEffects;
+            }
+        }
+        return new DimensionEffectEvent.Data(resolvedEffects);
+    }
+
+    @Nullable
+    private static DimensionSpecialEffects resolveVaultWorldEffect(ResourceLocation dimensionId) {
+        ResourceLocation effectsId;
+        if (isActiveClientVault(dimensionId)) {
+            effectsId = ClientVaults.getActive()
+                .flatMap(vault -> vault.getOptional(Vault.WORLD))
+                .flatMap(worldManager -> worldManager.getOptional(WorldManager.RENDERER))
+                .flatMap(renderer -> renderer.getOptional(WorldRenderer.EFFECTS))
+                .orElse(null);
+        }
+        else {
+            VaultThemeVisuals visuals = visualsByDimension.get(dimensionId);
+            effectsId = visuals == null ? null : visuals.effects();
+        }
+        return effectsId == null ? null : AccessorDimensionSpecialEffects.getEffects().get(effectsId);
+    }
+
+    @Nullable
+    private static Integer resolveVaultBiomeColor(ResourceLocation dimensionId, BiomeColorsEvent.Type type) {
+        if (isActiveClientVault(dimensionId)) {
+            return ClientVaults.getActive()
+                .flatMap(vault -> vault.getOptional(Vault.WORLD))
+                .flatMap(worldManager -> worldManager.getOptional(WorldManager.RENDERER))
+                .flatMap(renderer -> renderer.getOptional(getRendererColorKey(type)))
+                .orElse(null);
+        }
+        VaultThemeVisuals visuals = visualsByDimension.get(dimensionId);
+        return visuals == null ? null : getVisualsBiomeColor(visuals, type);
+    }
+
+    private static FieldKey<Integer> getRendererColorKey(BiomeColorsEvent.Type type) {
+        return switch (type) {
+            case FOG -> WorldRenderer.FOG_COLOR;
+            case GRASS -> WorldRenderer.GRASS_COLOR;
+            case FOLIAGE -> WorldRenderer.FOLIAGE_COLOR;
+            case WATER -> WorldRenderer.WATER_COLOR;
+            case WATER_FOG -> WorldRenderer.WATER_FOG_COLOR;
+        };
+    }
+
+    @Nullable
+    private static Integer getVisualsBiomeColor(VaultThemeVisuals visuals, BiomeColorsEvent.Type type) {
+        return switch (type) {
+            case FOG -> visuals.fogColor();
+            case GRASS -> visuals.grassColor();
+            case FOLIAGE -> visuals.foliageColor();
+            case WATER -> visuals.waterColor();
+            case WATER_FOG -> visuals.waterFogColor();
+        };
+    }
+
+    @Nullable
+    private static VaultThemeVisuals getPreviewVisuals(@Nullable Level level) {
+        ResourceLocation dimensionId;
+        if (level != null) {
+            dimensionId = level.dimension().location();
+        }
+        else {
+            Minecraft minecraft = Minecraft.getInstance();
+            ClientLevel activeLevel = minecraft.level;
+            dimensionId = BiomeTintContext.resolveEffectiveDimension(
+                BiomeTintContext.currentDimension(),
+                minecraft.isSameThread(),
+                activeLevel != null ? activeLevel.dimension().location() : null
+            );
+        }
+        if (dimensionId == null) {
+            return null;
+        }
+        VaultThemeVisuals visuals = visualsByDimension.get(dimensionId);
+        if (visuals == null || isActiveClientVault(dimensionId)) {
             return null;
         }
         return visuals;
@@ -110,7 +217,7 @@ public final class VaultPreviewAtmosphere {
     }
 
     private static void onAmbientLight(AmbientLightEvent.Data data) {
-        Level level = data.getWorld() instanceof Level world ? world : Minecraft.getInstance().level;
+        Level level = data.getWorld() instanceof Level world ? world : null;
         VaultThemeVisuals visuals = getPreviewVisuals(level);
         if (visuals != null && visuals.ambientLight() != null) {
             data.setBrightness(VaultThemeVisuals.computeBrightness(visuals.ambientLight(), data.getLightLevel()));
@@ -122,13 +229,7 @@ public final class VaultPreviewAtmosphere {
         if (visuals == null) {
             return;
         }
-        Integer color = switch (data.getType()) {
-            case FOG -> visuals.fogColor();
-            case GRASS -> visuals.grassColor();
-            case FOLIAGE -> visuals.foliageColor();
-            case WATER -> visuals.waterColor();
-            case WATER_FOG -> visuals.waterFogColor();
-        };
+        Integer color = getVisualsBiomeColor(visuals, data.getType());
         if (color != null) {
             data.setColor(color);
         }
@@ -180,12 +281,13 @@ public final class VaultPreviewAtmosphere {
         if (event.phase != TickEvent.Phase.END || visualsByDimension.isEmpty()) {
             return;
         }
-        for (Map.Entry<ResourceKey<Level>, VaultThemeVisuals> entry : visualsByDimension.entrySet()) {
+        for (Map.Entry<ResourceLocation, VaultThemeVisuals> entry : visualsByDimension.entrySet()) {
             VaultThemeVisuals visuals = entry.getValue();
-            if (visuals.time() == null || isActiveClientVault(entry.getKey().location())) {
+            if (visuals.time() == null || isActiveClientVault(entry.getKey())) {
                 continue;
             }
-            ClientLevel world = ClientWorldLoader.getOptionalWorld(entry.getKey());
+            ResourceKey<Level> dimensionKey = ResourceKey.create(Registry.DIMENSION_REGISTRY, entry.getKey());
+            ClientLevel world = ClientWorldLoader.getOptionalWorld(dimensionKey);
             if (world != null) {
                 world.setDayTime(visuals.time());
             }

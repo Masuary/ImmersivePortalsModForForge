@@ -33,6 +33,9 @@
   "client": [
     "MixinLucent",
     "MixinLucentChunkRenderDispatcherHooks",
+    "MixinSodiumWorldSlice",
+    "MixinVaultBiomeColorsEvent",
+    "MixinVaultDimensionEffectEvent",
     "MixinVaultPortalExtent",
     "MixinVaultPortalRenderer",
     "MixinVaultPortalSurfaceLayer"
